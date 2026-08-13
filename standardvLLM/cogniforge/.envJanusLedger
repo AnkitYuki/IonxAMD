@@ -1,0 +1,1055 @@
+# CogniForge Platform — Environment Variables
+# Copy to .env for local development. Never commit .env.
+# ── Server ────────────────────────────────────────────────────────────────────
+# Every variable the platform reads uses the CW_ prefix. Host/port are NOT env vars —
+# they are set by the start script / uvicorn (scripts/start-gateway.sh --host --port).
+CW_ENVIRONMENT=development            # development | staging | production
+# (Log level is CW_LOG_LEVEL in the Platform Logging section below.)
+# ── Platform Mode (MASTER switch — start here) ────────────────────────────────
+# CW_PLATFORM_MODE maps to GatewayConfig.platform_mode. The GATEWAY enum accepts ONLY these
+# four values — anything else (MANAGED_*, CUSTOM, RESEARCH_*) raises a ValidationError and the
+# gateway WILL NOT START:
+#
+#   NATIVE_PASSTHROUGH   pure pass-through to the backend (BASELINE; minimal platform overhead)
+#   BALANCED             managed gateway, default policy path (use this for the routing test)
+#   LATENCY              managed, latency-biased
+#   THROUGHPUT           managed, throughput-biased
+#
+# IMPORTANT: platform mode does NOT enable/disable routing. Routing is gated independently by
+# CW_API_ENABLE_ROUTING + CW_ROUTING_ENABLED + CW_ROUTING_MODE (below). Use NATIVE_PASSTHROUGH
+# ONLY for the baseline measurement leg; use BALANCED for any managed/routing run.
+#
+# Rollout for THIS file (routing SHADOW→ENFORCE on the co-located 8B sim):
+#   baseline leg : CW_PLATFORM_MODE=NATIVE_PASSTHROUGH  + CW_BACKENDS_CONFIG=configs/1xh200-llama70b.yaml (70B FP8, single backend)
+#   routing test : CW_PLATFORM_MODE=BALANCED            + CW_BACKENDS_CONFIG=configs/1xh200-routing-sim-8b.yaml (3× 8B) + routing flags below
+CW_PLATFORM_MODE=BALANCED
+# ── Module feature flags (all OFF for the baseline) ───────────────────────────
+# Per-module control, used in CUSTOM mode or to override a single module within a mode.
+# In NATIVE_PASSTHROUGH every module is bypassed regardless, so for the baseline leave
+# these OFF. Turn ONE on at a time (or step CW_PLATFORM_MODE up) to measure its cost.
+# Values: *_ENABLED=true|false  *_MODE=OFF|SHADOW|CANARY|ENFORCE|KILL_SWITCH  *_KILL_SWITCH=true|false
+# (MODE=KILL_SWITCH is the second kill spelling — equivalent to the boolean kill switch.)
+#
+# All flags use the canonical CW_FEATURE_* form. (CogniKV/Hydra also still accept the
+# deprecated COGNIFORGE_FF_* names for backward compatibility, but prefer CW_FEATURE_*.)
+# Policy modules (CW_FEATURE_*)
+CW_FEATURE_GUARDRAILS_ENABLED=false
+CW_FEATURE_GUARDRAILS_MODE=OFF
+# Emergency kill switch — overrides runtime/env/YAML/default (forces every eval to ALLOW).
+CW_FEATURE_GUARDRAILS_KILL_SWITCH=false
+# Per-stage guardrail toggles (default on; only consulted when guardrails are enabled).
+CW_FEATURE_INPUT_GUARDRAILS_ENABLED=false
+CW_FEATURE_OUTPUT_GUARDRAILS_ENABLED=true
+CW_FEATURE_STREAMING_GUARDRAILS_ENABLED=true
+CW_FEATURE_RETRIEVAL_GUARDRAILS_ENABLED=false
+CW_FEATURE_TOOL_GUARDRAILS_ENABLED=false
+# Per-policy toggles.
+CW_FEATURE_PII_REDACTION_ENABLED=true
+CW_FEATURE_PROMPT_ATTACK_DETECTION_ENABLED=true
+CW_FEATURE_SECRET_LEAKAGE_DETECTION_ENABLED=true
+CW_FEATURE_BLOCKED_TOPIC_POLICY_ENABLED=false
+CW_FEATURE_HARMFUL_CONTENT_POLICY_ENABLED=false
+CW_FEATURE_STRUCTURED_OUTPUT_POLICY_ENABLED=false
+CW_FEATURE_EXTERNAL_GUARDRAIL_PROVIDER_ENABLED=false
+CW_FEATURE_ARES_ENABLED=false
+CW_FEATURE_ARES_MODE=OFF
+# QoS-SLO and Reliability lifecycles are defined in their OWN sections below
+# ("QoS-SLO Management" / "Platform Reliability"). Do NOT set CW_FEATURE_QOS_* or
+# CW_FEATURE_RELIABILITY_* here — dotenv is last-key-wins, so a duplicate in this
+# block would be silently overridden by the section below (and vice-versa).
+# Optimization planners (Apollo / AutoTuner): lifecycles are defined ONCE in their OWN
+# sections below ("Apollo — Optimization Planner" / "AutoTuner"). Do NOT set
+# CW_FEATURE_APOLLO_* or CW_FEATURE_AUTOTUNER_* here — dotenv is last-key-wins, so a
+# duplicate in this block is silently overridden by the section below (and vice-versa).
+# KV / serving policy modules (CW_FEATURE_*)
+CW_FEATURE_KV_COMPRESSION_ENABLED=false
+CW_FEATURE_KV_COMPRESSION_MODE=OFF
+# KV Memory Fabric: defined ONCE in its own section below (duplicate definitions are a
+# footgun — dotenv/source is last-occurrence-wins, so an edit here would be silently
+# overridden by the later block).
+CW_FEATURE_CASSANDRA_CPU_GPU_ENABLED=false
+CW_FEATURE_CASSANDRA_CPU_GPU_MODE=OFF
+# Janus — unified decode acceleration (P/D disaggregation + speculation policy).
+# Global lifecycle + per-subfeature independent controls (issue 65).
+CW_FEATURE_ENABLED=true
+CW_FEATURE_JANUS_MODE=enforce             # off | shadow | canary | enforce
+CW_FEATURE_JANUS_KILL_SWITCH=false        # global kill — disables BOTH subfeatures
+# CW_FEATURE_JANUS_CANARY_PERCENT=0.05    # 0.0–1.0; required > 0 when MODE=canary
+# CW_FEATURE_JANUS_CANARY_SCOPE=request   # request | tenant | model | workload
+CW_FEATURE_JANUS_PD_ENABLED=false
+CW_FEATURE_JANUS_PD_MODE=off
+CW_FEATURE_JANUS_PD_KILL_SWITCH=false     # kills P/D only; speculation unaffected
+CW_FEATURE_JANUS_SPECULATION_ENABLED=true
+CW_FEATURE_JANUS_SPECULATION_MODE=enforce
+CW_FEATURE_JANUS_SPECULATION_KILL_SWITCH=false  # kills speculation only
+# CW_JANUS_ALLOW_COMBINED=false           # allow P/D + speculation together
+# Combined-mode capability assertion: decode workers run disaggregated-decode
+# speculation with SAFE KV rollback (fail-closed; combined degrades to P/D-only
+# without it — contract steps 38-39):
+# CW_JANUS_COMBINED_SPECULATION_CAPABLE=false
+# CW_JANUS_METADATA_BACKEND=memory        # memory | redis | postgres
+# External store endpoints (required when backend != memory; secrets — never commit):
+# COGNIFORGE_JANUS_STORE_REDIS_URL=
+# COGNIFORGE_JANUS_STORE_POSTGRES_DSN=
+# Benchmark-evidence latches: set true ONLY after the corresponding performance
+# GO is recorded in docs/shadow-to-enforce/janus/evidence-performance.md.
+# CW_JANUS_PD_BENCHMARK_EVIDENCE_RECORDED=false
+CW_JANUS_SPECULATION_BENCHMARK_EVIDENCE_RECORDED=true
+# CW_JANUS_COMBINED_BENCHMARK_EVIDENCE_RECORDED=false
+# Routing-side actuation — TWO-PART contract (see
+# docs/pending-functionality/janus-routing-actuation.md): the hint gate
+# ATTACHES the preference; consumption additionally requires the base-strategy
+# flag below (or KV-aware routing in ENFORCE + HMAC key + a successfully built
+# metadata cache — _build_kv_aware_strategy returns None without one, so valid
+# HMAC + ENFORCE alone still yields no consumer on the cache-start failure
+# path). Enabling only the first flag attaches a hint nothing consumes; the
+# gateway logs gateway_janus_hint_attach_only in that posture.
+CW_ROUTING_JANUS_HINT_ENABLED=true
+CW_ROUTING_JANUS_HINT_BASE_STRATEGY_ENABLED=true
+# Two-phase P/D execution seam (plan §2.3; startup-frozen). Values are the
+# feature-mode lifecycle: off | shadow | canary | enforce | kill_switch.
+# shadow = plan-only executability parity (no phase-1 is ever dispatched);
+# canary behaves like enforce (canary SELECTION lives in the Janus decision
+# layer). Requires a role-split fleet (janus_role tags), routing enabled, and
+# an actuating SERVE_DISAGGREGATED decision that the router honored. The
+# runtime (~2 s) kill remains the Janus PD kill switch / ops endpoint.
+# CW_BACKENDS_PD_EXECUTION_ENABLED=off
+# Operator assertion: backends whose deployments run speculative decoding
+# (comma-separated ids; intersected with the fleet — never trusted blindly).
+CW_JANUS_SPECULATION_CAPABLE_BACKENDS=vllm-0-tp4-spec
+# ── Janus P/D operational config (defaults shown; uncomment to override) ──
+# CW_JANUS_MIN_INPUT_TOKENS=512             # min prompt tokens for P/D eligibility
+# CW_JANUS_MAX_OUTPUT_TOKENS=2048           # max requested output tokens for P/D eligibility
+# CW_JANUS_ALLOWED_WORKLOAD_CLASSES=long_context,rag,code  # comma-separated allow-list
+# CW_JANUS_DISALLOWED_WORKLOAD_CLASSES=     # comma-separated deny-list (empty = none)
+# CW_JANUS_EXPECTED_BENEFIT_THRESHOLD_MS=0  # min expected benefit to disaggregate
+# CW_JANUS_MIN_TTFT_SAVINGS_MS=0            # min projected TTFT savings to disaggregate
+# CW_JANUS_PREFILL_POOL_NAME=prefill        # backend pool serving prefill
+# CW_JANUS_DECODE_POOL_NAME=decode          # backend pool serving decode
+# CW_JANUS_MAX_PREFILL_QUEUE_DEPTH=256      # reject P/D above this prefill queue depth
+# CW_JANUS_MAX_DECODE_QUEUE_DEPTH=256       # reject P/D above this decode queue depth
+# CW_JANUS_MAX_DECODE_KV_PRESSURE=0.85      # 0.0-1.0; decode-pool KV pressure ceiling
+# CW_JANUS_MAX_BACKEND_PRESSURE=0.90        # 0.0-1.0; overall backend pressure ceiling
+# CW_JANUS_PD_DECODE_TOKENS_BUDGET_PER_BACKEND=131072  # owned in-flight prompt-token cap per
+#                                           # decode backend; all backends over => decline
+#                                           # pd_no_decode_capacity (calibrate per fleet)
+# CW_JANUS_REQUIRE_RDMA=false               # require RDMA transport for KV transfer
+# CW_JANUS_REQUIRE_NIXL=false               # require NIXL transport for KV transfer
+# CW_JANUS_REQUIRE_CXL=false                # require CXL transport for KV transfer
+# CW_JANUS_KV_TRANSFER_TIMEOUT_MS=2000      # KV transfer timeout
+# CW_JANUS_PREFILL_TIMEOUT_MS=30000         # prefill stage timeout
+# CW_JANUS_DECODE_START_DEADLINE_MS=3000    # decode must start within this deadline
+# CW_JANUS_MAX_TRANSFER_LATENCY_MS=500      # max acceptable KV transfer latency
+# CW_JANUS_FALLBACK_TO_AGGREGATED=true      # fall back to aggregated serving on P/D failure
+# CW_JANUS_ALLOW_RETRY_AFTER_PARTIAL_OUTPUT=false  # MUST stay false; 'true' fails startup
+# CW_JANUS_REQUIRE_MODEL_REVISION_MATCH=true   # P/D pools must match model revision
+# CW_JANUS_REQUIRE_TOKENIZER_HASH_MATCH=true   # ... tokenizer hash
+# CW_JANUS_REQUIRE_KV_LAYOUT_MATCH=true        # ... KV cache layout
+# CW_JANUS_REQUIRE_SECURITY_DOMAIN_MATCH=true  # ... security domain
+# CW_JANUS_REQUIRE_DTYPE_MATCH=true            # ... model dtype
+# CW_JANUS_REQUIRE_KV_CACHE_DTYPE_MATCH=true   # ... KV cache dtype
+# ── Janus speculation operational config ──
+CW_JANUS_SPECULATION_DEFAULT_METHOD=native_backend  # none | eagle | eagle3 | native_backend | mock
+# CW_JANUS_SPECULATION_DEFAULT_LENGTH=5     # default draft length (tokens)
+# CW_JANUS_SPECULATION_MAX_LENGTH=10        # max draft length (tokens)
+# CW_JANUS_SPECULATION_CONFIDENCE_THRESHOLD=  # 0.0-1.0; unset/empty = no confidence gating
+CW_JANUS_SPECULATION_REQUIRE_DRAFT_MODEL_CERTIFICATION=false  # certified draft models only
+# CW_JANUS_SPECULATION_REQUIRE_BACKEND_CAPABILITY=true  # backend must assert capability
+# CW_JANUS_SPECULATION_REQUIRE_BENCHMARK_EVIDENCE=true  # performance evidence gate
+# CW_JANUS_SPECULATION_REQUIRE_QUALITY_EVIDENCE=true    # quality evidence gate
+# CW_JANUS_SPECULATION_CERTIFICATION_TTL_SECONDS=86400  # draft certification TTL
+CW_JANUS_SPECULATION_MIN_ACCEPTANCE_RATE=0.45  # 0.0-1.0; auto-disable below this
+# CW_JANUS_SPECULATION_MIN_SAMPLES_FOR_AUTO_KILL=50  # min windows before auto-kill may fire
+# ── D1/PR-3 live acceptance ingestion (arms auto-kill on native_backend fleets; default OFF) ──
+CW_JANUS_SPECULATION_ACCEPTANCE_INGEST_ENABLED=true  # window live engine spec counters into acceptance samples
+# CW_JANUS_SPECULATION_ACCEPTANCE_INGEST_MIN_DRAFT_TOKENS=64  # min NEW draft tokens for a window sample (noise floor)
+# CW_JANUS_SPECULATION_MIN_OUTPUT_TOKENS=50      # skip speculation for shorter outputs
+# CW_JANUS_SPECULATION_MIN_LATENCY_SAVINGS_MS=0  # min projected savings to speculate
+# CW_JANUS_SPECULATION_MAX_FAILURE_RATE_DELTA=0.05  # 0.0-1.0; failure-rate regression cap
+# CW_JANUS_SPECULATION_MAX_ROLLBACK_RATE=0.20       # 0.0-1.0; rollback-rate cap
+# CW_JANUS_SPECULATION_MAX_TTFT_REGRESSION_RATIO=0.10  # TTFT regression cap
+# CW_JANUS_SPECULATION_MAX_TPOT_REGRESSION_RATIO=0.10  # TPOT regression cap
+# CW_JANUS_SPECULATION_MAX_E2E_REGRESSION_RATIO=0.05   # end-to-end latency regression cap
+# CW_JANUS_SPECULATION_MAX_P99_REGRESSION_RATIO=0.15   # p99 latency regression cap
+# CW_JANUS_SPECULATION_MIN_GOODPUT_IMPROVEMENT_RATIO=0.0  # required goodput improvement
+# CW_JANUS_SPECULATION_DISABLE_ON_KV_PRESSURE=true   # disable under KV pressure
+# CW_JANUS_SPECULATION_DISABLE_ON_GPU_PRESSURE=true  # disable under GPU pressure
+# CW_JANUS_SPECULATION_DISABLE_ON_HBM_PRESSURE=true  # disable under HBM pressure
+# CW_JANUS_SPECULATION_MAX_KV_PRESSURE=0.80   # 0.0-1.0; KV pressure ceiling
+# CW_JANUS_SPECULATION_MAX_GPU_PRESSURE=0.85  # 0.0-1.0; GPU pressure ceiling
+# CW_JANUS_SPECULATION_MAX_HBM_PRESSURE=0.80  # 0.0-1.0; HBM pressure ceiling
+# CW_JANUS_SPECULATION_MAX_QUALITY_DELTA=0.02      # max overall quality delta
+# CW_JANUS_SPECULATION_MAX_FACTUALITY_DELTA=0.01   # max factuality delta
+# CW_JANUS_SPECULATION_MAX_REASONING_DELTA=0.01    # max reasoning delta
+# CW_JANUS_SPECULATION_DISABLE_FOR_REASONING=true  # no speculation on reasoning workloads
+# CW_JANUS_SPECULATION_DISABLE_FOR_FACTUAL=false   # no speculation on factual workloads
+# CW_JANUS_SPECULATION_DISABLE_FOR_SAFETY_SENSITIVE=true  # none on safety-sensitive workloads
+# CW_JANUS_SPECULATION_DISABLE_ON_QUALITY_INCIDENT=true   # disable during quality incidents
+CW_JANUS_SPECULATION_RECOVERY_WINDOW_HOURS=1.0  # auto-kill recovery window (drills use small values)
+CW_JANUS_SPECULATION_AUTO_KILL_BACKOFF_MULTIPLIER=2.0  # consecutive re-kills multiply the
+#   recovery window (flap damping, 2026-08-06 bench); 1.0 = legacy fixed window
+CW_JANUS_SPECULATION_AUTO_KILL_BACKOFF_MAX_FACTOR=8.0  # backoff cap (x base window)
+# ── D7-v2 owned-steering ledger (janus-speculation-depth-guard.md option E) ──
+CW_JANUS_SPECULATION_STEERING_LEDGER_MODE=enforce  # off | shadow | enforce. off = legacy
+#   round-robin steering (selection-identical; steering-outcome counters still export).
+#   shadow = rotation unchanged, ledger records
+#   what enforce WOULD do (shadow_would_suppress counter — the cap-calibration
+#   evidence). enforce = least-steered-depth capable worker under cap; ALL at cap ->
+#   hint withheld (speculation_capable_pool_saturated) and the request serves normally
+#   on the full pool — the c>=64 saturation regime (run 20260726-175204) declining
+#   gracefully instead of queueing on the capable pair.
+# CW_JANUS_SPECULATION_MAX_STEERED_INFLIGHT_PER_BACKEND=6  # per-backend steered-depth cap,
+#   PER GATEWAY WORKER (fleet-effective ~= cap x CW_API_WORKERS). SHADOW-calibrate first.
+# CW_JANUS_SPECULATION_STEERED_TOKENS_BUDGET_PER_BACKEND=0 # optional token-weighted second
+#   cap (estimated output tokens in flight); 0 = disabled (count cap is the enforcer).
+# CW_JANUS_SPECULATION_STEERING_LEDGER_TTL_SECONDS=900     # backstop TTL for entries whose
+#   terminal path never ran (errors/crashes/abandoned streams).
+# ── Janus metadata / hot-path config ──
+# CW_JANUS_METADATA_HOT_PATH_MODE=local_snapshot  # local_snapshot | redis_timeout_bounded | disabled
+# CW_JANUS_REDIS_NAMESPACE=janus            # Redis key namespace
+# CW_JANUS_REDIS_TIMEOUT_MS=5000          # metadata store op timeout, BACKGROUND path
+#                                          # (the hot path never performs store I/O); min 100.
+#                                          # MIGRATION: values in [1,100) (e.g. the old 25ms
+#                                          # default) are legacy — the loader clamps them to
+#                                          # 5000 with a warning
+#                                          # (janus.config.redis_timeout_legacy_clamped);
+#                                          # update stale env files. 0/negative still raise.
+# CW_JANUS_TRANSFER_STATE_TTL_SECONDS=300   # P/D transfer-state record TTL
+# CW_JANUS_LOCAL_SNAPSHOT_TTL_MS=5000       # local snapshot freshness TTL
+# CW_JANUS_BACKGROUND_REFRESH_INTERVAL_MS=2000  # snapshot background refresh interval
+# CW_JANUS_FAIL_OPEN=true                   # fail open to normal serving on Janus errors
+# ── Runtime kill-switch ops endpoint (the ONLY production writer of the ~2s
+#    no-restart kill path) ──
+# CW_JANUS_OPS_TOKEN=<dedicated-secret>     # arms POST/GET /ops/janus/kill-switches.
+#                                            # UNSET (default) → the endpoint 404s for
+#                                            # everyone and the documented ~2s runtime
+#                                            # rollback is UNAVAILABLE. Use a dedicated
+#                                            # secret (NOT a tenant API key), >= 16 chars;
+#                                            # read per-request so it can rotate without a
+#                                            # restart. HARDEN: also restrict the /ops/ path
+#                                            # at the network layer (this endpoint shares the
+#                                            # gateway's public API port — see deployment
+#                                            # guide §6.7b).
+# Contract-name aliases (the canonical name wins whenever both are set):
+#   CW_JANUS_ALLOW_COMBINED_PD_AND_SPECULATION → alias of CW_JANUS_ALLOW_COMBINED
+#   CW_JANUS_CANARY_PERCENT / CW_JANUS_PD_CANARY_PERCENT / CW_JANUS_SPECULATION_CANARY_PERCENT
+#     → aliases of the CW_FEATURE_JANUS[_PD|_SPECULATION]_CANARY_PERCENT vars. Alias vars
+#     are STRICTLY 0-100 percent ("1" = 1% = 0.01; "0.5" = 0.5%; "25" = 25%). Canonical
+#     CW_FEATURE_* vars are strictly 0.0-1.0 fractions. (No dual-scale guessing — a
+#     value like "1" must never silently mean 100%.)
+#   CW_JANUS_CANARY_SCOPE / CW_JANUS_PD_CANARY_SCOPE / CW_JANUS_SPECULATION_CANARY_SCOPE
+#     → aliases of the CW_FEATURE_JANUS[_PD|_SPECULATION]_CANARY_SCOPE vars
+# Research modules
+CW_FEATURE_COGNIKV_ENABLED=false
+CW_FEATURE_COGNIKV_MODE=OFF
+CW_FEATURE_HYDRA_ENABLED=false
+CW_FEATURE_HYDRA_MODE=OFF
+# ── CogniKV — KV Reuse Layer (tuning; COGNIFORGE_ prefix read by config.from_env) ──
+# Lifecycle flags use CW_FEATURE_COGNIKV_* above; kill switch:
+CW_FEATURE_COGNIKV_KILL_SWITCH=false
+# CANARY/ENFORCE refuse to start while true (QoS convention). Set false ONLY
+# after a performance GO is recorded in docs/shadow-to-enforce/cognikv/.
+CW_COGNIKV_REQUIRE_BENCHMARK_GATES=false
+# Prefix token bounds for reuse eligibility.
+COGNIFORGE_COGNIKV_MIN_PREFIX_TOKENS=16
+COGNIFORGE_COGNIKV_MAX_PREFIX_TOKENS=32768
+# TTL for cached KV descriptors (seconds).
+COGNIFORGE_COGNIKV_METADATA_TTL_SECONDS=300
+# Registry backend: memory (dev) | redis | postgres | hybrid (production).
+COGNIFORGE_COGNIKV_REGISTRY_BACKEND=memory
+# Fallback on error: fail_open (safe default) | fail_closed (strict; RBAC-approved).
+COGNIFORGE_COGNIKV_FALLBACK_POLICY=fail_open
+# LMCache risk penalty weight in scoring (0.0–1.0).
+COGNIFORGE_COGNIKV_LMCACHE_RISK_WEIGHT=0.10
+# Per-token prefill cost (ms/token) for the reuse-benefit estimate — CALIBRATE PER FLEET
+# before promotion runs (4xH100 INT4 measured ~0.15-0.3; 8xH200 FP8 will be lower).
+COGNIFORGE_COGNIKV_PREFILL_MS_PER_TOKEN=0.15
+# Redis registry circuit-breaker reset window (seconds, > 0).
+COGNIFORGE_COGNIKV_REGISTRY_CIRCUIT_BREAKER_RESET_SECONDS=30
+# ── U2-2 Mechanism B: reuse-value gate (fleet-warm estimator) — SHIPS OFF ──
+# Sub-flag INSIDE the CogniKV actuation path: consulted only when
+# CW_FEATURE_COGNIKV_MODE is CANARY/ENFORCE and the decision resolved to
+# cache-local. Accepted values: off|shadow|kill_switch — canary is REFUSED at
+# startup (CR-U22-05: no sub-flag canary bucketing evaluator exists; see
+# docs/pending-functionality/u22-subflag-canary-bucketing.md) AND enforce is
+# REFUSED, DESIGN-BLOCKED (CR-U22-06: the v1 lifetime-cumulative estimator is
+# not current-regime warmth; unblock =
+# docs/pending-functionality/u22-windowed-hit-rate-delta-estimator.md). SHADOW counts
+# would-be suppressions (cogniforge_cognikv_value_gate_total; the WARM vs
+# MISSING split is preserved as shadow_would_suppress / shadow_evidence_missing)
+# without changing routing.
+CW_COGNIKV_VALUE_GATE_MODE=off
+# Fleet-warm band: a backend is WARM when its fresh prefix-cache hit rate is
+# >= this threshold (0.0-1.0). Default 0.75 sits below F13's measured
+# 82.5-86.1% warm band. Pinned per fleet at calibration.
+CW_COGNIKV_WARM_HIT_RATE_THRESHOLD=0.75
+# Fraction of eligible backends that must be fresh+warm to suppress the hint
+# ((0.0, 1.0]; 1.0 = ALL backends — the most conservative gate).
+CW_COGNIKV_WARM_QUORUM_FRACTION=1.0
+# Hit-rate evidence staleness bound (ms, (0, 300000]). Evidence older than
+# this reads as MISSING → fail-closed suppression (value_evidence_missing).
+CW_COGNIKV_HIT_RATE_STALENESS_MS=30000
+# HMAC key for tenant-scope hashing. REQUIRED for CANARY/ENFORCE (unkeyed
+# SHA-256 tenant scopes are offline-enumerable from the registry). Secret —
+# never commit a real value. MULTI-GATEWAY CONTRACT: every gateway sharing one
+# registry MUST use the SAME key (and salt) or cross-node reuse never matches.
+# COGNIFORGE_COGNIKV_HMAC_KEY=
+# COGNIFORGE_COGNIKV_CACHE_SALT=
+# Explicit acknowledgment that enforcement runs with FLEET-SCOPED identity
+# (revision/dtype/tokenizer compat gates cannot reject in this slice). Set
+# true ONLY for a homogeneous fleet; see docs/shadow-to-enforce/cognikv/.
+CW_COGNIKV_ALLOW_FLEET_SCOPED_ENFORCEMENT=false
+# Registry datastore connections (required when REGISTRY_BACKEND=redis|postgres).
+# SEPARATE systems from the Shared Metadata Cache Redis and any LMCache Redis
+# (three-cache separation). Secrets — never commit real values.
+# COGNIFORGE_COGNIKV_REGISTRY_REDIS_URL=redis://localhost:6380/0
+# COGNIFORGE_COGNIKV_REGISTRY_POSTGRES_DSN=postgresql://localhost:5432/cogniforge
+# ── KV Memory Fabric — hierarchical KV tiering policy (Phase 1: SHADOW) ──────
+# OFF by default. SHADOW computes and records placement decisions about
+# CogniKV-matched KV objects without changing any outcome (Phase 1 fabric
+# descriptors are CogniKV-sourced: CogniKV OFF => fabric decides nothing).
+CW_FEATURE_KV_MEMORY_FABRIC_ENABLED=false
+CW_FEATURE_KV_MEMORY_FABRIC_MODE=off               # off|shadow|canary|enforce|kill_switch
+CW_FEATURE_KV_MEMORY_FABRIC_KILL_SWITCH=false
+CW_KV_FABRIC_CANARY_PERCENT=0                      # 0-100; required >0 for canary
+CW_KV_FABRIC_CANARY_SCOPE=request                  # request|tenant|model|backend_pool|workload|deployment
+CW_KV_FABRIC_FAIL_OPEN=true
+# Runtime benchmark-gates latch: true = performance GO not yet recorded, so
+# CANARY/ENFORCE refuse to wire. Set false ONLY after a GO is recorded in
+# docs/shadow-to-enforce/kv-fabric/evidence-performance.md.
+CW_KV_FABRIC_REQUIRE_BENCHMARK_GATES=true
+# Tier enablement (policy gates — backend capability must ALSO declare support).
+# NVMe/remote/CXL stay false by default per the tier-defaults invariant.
+CW_KV_FABRIC_ENABLE_HBM=true
+CW_KV_FABRIC_ENABLE_PEER_GPU=false
+CW_KV_FABRIC_ENABLE_CPU_DRAM=false
+CW_KV_FABRIC_ENABLE_NVME=false
+CW_KV_FABRIC_ENABLE_REMOTE=false
+CW_KV_FABRIC_ENABLE_CXL=false
+CW_KV_FABRIC_ENABLE_LMCACHE=false
+CW_KV_FABRIC_ENABLE_HOTNESS_TRACKING=true
+# Deployment-specific KV footprint (bytes per cached prefix token) for HBM-
+# savings accounting. 0 = unknown (conservative). Set from the fleet-of-record
+# model card (e.g. Llama 3.3 70B) before the ENFORCE campaign.
+CW_KV_FABRIC_ESTIMATED_KV_BYTES_PER_TOKEN=0
+# Router consumption of fabric hints (actuation clamp — WIRED as of stage 1,
+# 2026-07-16: KvAwareStrategy consumes it under the ADR-0011 brakes; second key
+# of the two-key invariant with CW_KV_FABRIC_REQUIRE_BENCHMARK_GATES). Stays
+# false until the ENFORCE perf gate passes, mirroring CogniKV/QoS. Runtime state
+# observable via cogniforge_router_kv_fabric_hint_armed / the
+# router_kv_fabric_hint_armed startup log event.
+CW_ROUTING_KV_FABRIC_HINT_ENABLED=false
+# ── Backend (vLLM) ────────────────────────────────────────────────────────────
+# The gateway loads its backend(s) AND the served-model registry from ONE topology config
+# (single source of truth). The backend URL(s), served model name, and max model length all
+# live there — NOT here — so there is no duplication. Edit the YAML to change the backend.
+# Pick ONE topology. The SD fleet of record is the active default here. Swap to the routing-sim
+# (3× 8B on one H200) for routing functional/SHADOW, to 1xh200 (70B FP8, single backend) for
+# the gateway-core parity leg, or 8xh200 for the production-grade fleet performance A/B.
+CW_FLEET_URLS=http://localhost:8001,http://localhost:8002
+#CW_BACKENDS_CONFIG=configs/8xh200-llama33-70b-4vLLM-bf16-tp2-eagle3-fi-primary.yaml  # SD fleet of record: 4× vLLM v0.23.0, 70B BF16 TP2, EAGLE-3 heads on ALL FOUR replicas
+#CW_BACKENDS_CONFIG=configs/1xh200-routing-sim-8b.yaml    # 3× Llama-3.1-8B on GPU 0 — routing functional/SHADOW (NOT performance)
+#CW_BACKENDS_CONFIG=configs/1xh200-llama70b.yaml         # 70B FP8, single backend — gateway-core + parity
+#CW_BACKENDS_CONFIG=configs/8xh200-llama70b.yaml         # 4× 70B fleet — production-grade routing performance A/B
+#CW_BACKENDS_CONFIG=configs/8xh200-2vllm-tp2-dp2.yaml
+# Shadow-to-enforce baselines — Llama 3.3 70B, one served name `llama-3.3-70b-instruct`
+# (functional + per-module OFF-vs-ENFORCE perf A/B; see docs/shadow-to-enforce/baseline-llama33-70b.md).
+# The gateway's CW_BACKENDS_CONFIG must match the fleet you launched, or the served model name won't resolve.
+#CW_BACKENDS_CONFIG=configs/1xh200-llama33-70b.yaml                # 1×H200 FP8 · functional
+#CW_BACKENDS_CONFIG=configs/4xh100-llama33-70b-int4.yaml           # 4×H100 AWQ INT4 · functional or perf A/B
+#CW_BACKENDS_CONFIG=configs/8xh100-llama33-70b-fp8.yaml            # 8×H100 FP8 TP=2 · perf
+#CW_BACKENDS_CONFIG=configs/8xh200-llama33-70b-fp8-8replicas.yaml  # 8×H200 FP8 · perf
+CW_FLEET_MAX_NUM_SEQS=1024
+CW_FLEET_MAX_NUM_BATCHED_TOKENS=65536
+# Back-compat fallback (used ONLY when CW_BACKENDS_CONFIG is unset): a single vLLM URL. The
+# served model name / context window then come from CW_VLLM_SERVED_MODEL_NAME /
+# CW_VLLM_MAX_MODEL_LEN (defaults: llama-3.1-70b-instruct / 8192). Prefer CW_BACKENDS_CONFIG.
+# CW_VLLM_BASE_URL=http://localhost:8001
+# CONFIGURED prefix-caching declaration for the single-backend env path (U1-1 / CD-12A).
+# Tri-state: unset = undeclared — the adapter claims NOTHING until runtime evidence
+# upgrades it. Topology configs declare this via engine profiles instead.
+# CW_VLLM_ENABLE_PREFIX_CACHING=true
+#
+# Backend adapter connection pool (BackendAdapterConfig, env_prefix CW_BACKEND_). Code
+# defaults are tuned for modest load; raise pool_size + keepalive for high concurrency.
+# Each in-flight stream holds one pooled connection, so pool_size caps concurrent streams.
+CW_ADMISSION_GLOBAL_MAX_CONCURRENT_REQUESTS=4096
+CW_ADMISSION_GLOBAL_MAX_STREAMING_REQUESTS=4096
+# NOTE current behavior: the QUEUE path returns an IMMEDIATE retryable 503 (with
+# Retry-After) and releases the slot — the gateway does NOT hold requests server-side
+# waiting for capacity (server-held queueing is a tracked follow-up). max_queue_wait_ms
+# bounds the advertised retry window, not an in-server wait.
+CW_ADMISSION_ALLOW_QUEUEING=true
+CW_ADMISSION_MAX_QUEUE_DEPTH=2048
+CW_ADMISSION_MAX_QUEUE_WAIT_MS=180000
+# Keep ENFORCE to exercise real shedding/queueing under overload. Set SHADOW to measure raw
+# backend throughput with admission observing but not blocking.
+CW_ADMISSION_MODE=SHADOW
+# Gateway-side switch that wires admission control into the request path (scenario 3).
+CW_API_ENABLE_ADMISSION_HOOKS=true
+# Benchmark-gate latch (read off the hot path by the SHADOW->ENFORCE perf wrapper — no request
+# effect). Keep true until a recorded performance GO; a promotion/measurement run sets it false
+# ONLY for that leg. Mirrors CW_QOS_REQUIRE_BENCHMARK_GATES / CW_COGNIKV_REQUIRE_BENCHMARK_GATES.
+CW_ADMISSION_REQUIRE_BENCHMARK_GATES=true
+# Wave-3B-ii traffic-shaping seams — all default false (OFF); enable per feature-flag lifecycle.
+# Batch separation gates batch/offline requests on a SEPARATE lane (never the interactive pool);
+# semantic-cache hint fast-path ACCEPTs upstream-confirmed cache hits with no lease/capacity;
+# traffic-shadow accounting sheds mirrored/shadow traffic FIRST under overload (separate pool).
+# CW_ADMISSION_ENABLE_BATCH_SEPARATION=false
+# CW_ADMISSION_BATCH_MAX_CONCURRENT=64
+# CW_ADMISSION_BATCH_SHED_THRESHOLD=0.9
+# CW_ADMISSION_ENABLE_SEMANTIC_CACHE_HINT=false
+# CW_ADMISSION_ENABLE_TRAFFIC_SHADOW_ACCOUNTING=false
+# Off-hot-path lease sweeper: force-releases expired leaked leases and evicts retired released
+# entries so the admission lease table stays bounded. Interval = sweep cadence (seconds);
+# retention = how long a released lease is kept for late-idempotency visibility before eviction.
+# TTL = how long an unreleased lease may live before the sweeper treats it as leaked. The gateway
+# RAISES (never lowers) the effective TTL to CW_API_STREAM_MAX_DURATION_MS/1000 + 120 s at startup
+# so a still-running long stream is never force-released (false leak alerts + cap erosion).
+# CW_ADMISSION_LEASE_SWEEP_INTERVAL_S=30.0
+# CW_ADMISSION_LEASE_RETENTION_S=60.0
+# CW_ADMISSION_LEASE_TTL_S=600.0
+# Production posture requirements (validated at startup; hard error in prod/staging when unmet,
+# warning in dev). Optional overrides of configs/admission-control.yaml — all default false.
+# CW_ADMISSION_REQUIRE_VIRTUAL_KEY_QUOTA=false
+# CW_ADMISSION_REQUIRE_STREAMING_QUOTA=false
+# CW_ADMISSION_REQUIRE_MANAGED_ADMISSION=false
+# CW_ADMISSION_NATIVE_PASSTHROUGH_BASELINE=false
+# Pool-acquire timeout, now independent of connect (see backends/config.py). With the pool sized
+# correctly you should rarely wait; this is the headroom before a POOL_TIMEOUT is raised.
+# Header/read timeout must cover backend queue-wait: behind a saturated engine the first byte can
+# be slow. Raise so legitimately-queued requests are not mistaken for backend failures.
+CW_BACKEND_POOL_SIZE=2048                  # max connections to a single backend
+CW_BACKEND_KEEPALIVE_CONNECTIONS=2048      # match pool_size — mismatch churns connections at depth
+CW_BACKEND_CONNECT_TIMEOUT_MS=30000        # TCP connect timeout (network reachability)
+CW_BACKEND_KEEPALIVE_EXPIRY_S=4
+CW_BACKEND_POOL_TIMEOUT_MS=30000           # wait for a free pool slot before POOL_TIMEOUT
+CW_BACKEND_READ_TIMEOUT_MS=600000          # response/header read timeout (covers backend queue-wait)
+CW_BACKEND_STREAM_IDLE_TIMEOUT_MS=240000   # per-chunk idle timeout once streaming starts
+# ── Observability / Security / per-module tuning ──────────────────────────────
+# Observability (OTel/Prometheus) and detailed per-module tuning are configured via the
+# CW_* sections below and the module config files in configs/. The former COGNIFORGE_*
+# placeholders here were never read and were removed.
+# ── Gateway API / Security ────────────────────────────────────────────────────
+# These map to GatewayConfig fields (env_prefix CW_). All are commented out below, so the
+# secure CODE DEFAULTS apply unless you explicitly opt in. Uncomment to override.
+#
+# Authentication is ON by default. Set to false ONLY for local pass-through testing — a
+# startup WARNING fires, and you must NEVER run with auth disabled in production.
+CW_API_REQUIRE_AUTH=true
+# Intelligent routing across the backend pool. This is the GATEWAY-side switch; the routing
+# subsystem's own lifecycle (SHADOW/ENFORCE) is set by CW_ROUTING_ENABLED + CW_ROUTING_MODE in
+# the Core Router section below. All three must agree to route. Needs a ≥2-backend pool.
+CW_API_ENABLE_ROUTING=true
+# Runtime Guardrails — GATEWAY-side switch. When true, the gateway builds + attaches the
+# GuardrailsService at startup and runs input/output/streaming evaluation on the request path;
+# the guardrails lifecycle (OFF/SHADOW/CANARY/ENFORCE) is set by CW_FEATURE_GUARDRAILS_* above.
+# When true but the service cannot be built, guarded traffic FAILS CLOSED (guardrails is a
+# security boundary). Default OFF: the request path is unchanged.
+CW_API_ENABLE_RUNTIME_GUARDRAILS_HOOKS=false
+# Optional standalone POST /v1/guardrails/apply endpoint (needs the service attached). Default OFF.
+CW_API_ENABLE_GUARDRAILS_APPLY_ENDPOINT=false
+#
+# Auth method (ADR-0006). `stub` = legacy header-presence check (NOT real verification).
+# `api_key` = real OpenAI-Bearer verification: clients send `Authorization: Bearer <key>`
+# (or X-API-Key), the gateway SHA-256-hashes it, looks it up in an in-memory snapshot, and
+# derives the tenant FROM THE KEY (never from a client header). Fail-closed by default.
+CW_API_AUTH_METHOD=api_key                 # stub | api_key  (jwt/upstream not wired yet)
+CW_API_AUTH_FAIL_MODE=fail_closed          # fail_closed | fail_open (keep fail_closed)
+CW_API_AUTH_TENANT_CROSS_CHECK=true        # if client sends X-Tenant-ID, it must match the key's tenant
+# Config-hardening readiness gate (ADR-0012). At startup the gateway validates its security config
+# and fails closed before advertising readiness. Validated on 4×H100 2026-07-03 (see
+# docs/shadow-to-enforce/security/evidence-{functional,performance}.md).
+# Deployment environment — prod-like (production|prod|staging) makes the gate fail CLOSED under
+# enforce. Platform-wide CW_ENVIRONMENT is accepted as an alias.
+# LOCAL DEV: set `development` — otherwise the gate fails closed the moment you relax a control
+# (e.g. CW_API_REQUIRE_AUTH=false won't start under production+enforce).
+CW_API_ENVIRONMENT=production
+# Gate lifecycle: off (skip) | shadow (validate + observe, never block) | enforce (block prod-like
+# startup on any hardening violation, e.g. CW_API_AUTH_FAIL_MODE=fail_open). Invalid values are
+# rejected at startup. First rollout in a new env: use `shadow` to observe, then flip to `enforce`.
+CW_API_CONFIG_HARDENING_MODE=enforce
+# Key source for api_key method — inline JSON OR a file (file wins). Keys are hashed at load;
+# raw keys are never retained/logged. Prefer the file (mounted secret) over inline in prod.
+# CW_API_AUTH_KEYS={"sk-REPLACE-ME":{"tenant":"acme","roles":["viewer"]}}
+CW_API_AUTH_KEYS_FILE=/mnt/nvme10/ankit-cogniware/standardvLLM/cogniforge/temp-key-store.json
+#
+# CW_API_REDACT_LOGS=true                  # never log raw prompts/completions (keep true)
+# CW_API_ALLOW_CALLER_REQUEST_ID=false     # generate request_id server-side (keep false)
+# CW_API_ALLOW_CALLER_TENANT_ID=false      # tenant comes from the API key/header, not the body
+# CW_API_ALLOW_CALLER_PRIORITY=false       # ignore caller-supplied priority hints (keep false)
+# CW_API_PUBLIC_METRICS_ENABLED=false      # mount /metrics on the :8000 ingress (scrape on event loop)
+#
+# Preferred metrics exposure: a dedicated Prometheus exporter on a SEPARATE port,
+# served from its own daemon thread (off the request event loop = no latency impact)
+# and off the public :8000 ingress. 0 = disabled. Host defaults to loopback; set
+# 0.0.0.0 only when a remote Prometheus must scrape it.
+CW_API_METRICS_PORT=9100
+CW_API_METRICS_HOST=0.0.0.0
+# Worker fan-out (CW_API_WORKERS, new 2026-06-18). 1 = single event loop (current behavior,
+# unchanged). Set to 4 to enable the validated fan-out that removes the single-loop
+# head-of-line latency capping throughput at high concurrency (c=128: −12% → −4% vs direct
+# vLLM). IMPORTANT: when >1 the start script sets a clean PROMETHEUS_MULTIPROC_DIR and serves
+# /metrics IN-APP on the :8000 ingress via the multiprocess collector — the separate-port
+# exporter (CW_API_METRICS_PORT above) is SKIPPED. The capacity collector then runs PER-WORKER
+# when routing is enabled (each worker needs its own backend health/load view; fleet gauges
+# become per-process — aggregate with sum()); it is skipped only in telemetry-only mode (routing
+# off). Incompatible with --reload.
+#
+# CONFIG OF RECORD since 2026-07-10 (rollout Step 1/2 GO): WORKERS=4 for the performance
+# track / production posture, PAIRED with the metadata-cache Redis L2 so the per-worker
+# KV-aware prefix maps cohere (see docs/runbooks/gateway-workers-guidance.md §2/§5):
+#   CW_API_METADATA_CACHE_L2_ENABLED=true
+#   CW_METADATA_CACHE_REDIS_ENABLED=true
+#   CW_METADATA_CACHE_REDIS_DSN=redis://localhost:6379/0   # datastore #1 (NOT :6380)
+# FUNCTIONAL harness runs stay at 1 (the wrappers pin it themselves). Rollback:
+# WORKERS=1 restores the validated single-worker topology with no code change.
+# Production / performance boxes (the config of record — uncomment all four together):
+#CW_API_WORKERS=4
+#CW_API_METADATA_CACHE_L2_ENABLED=true
+#CW_METADATA_CACHE_REDIS_ENABLED=true
+#CW_METADATA_CACHE_REDIS_DSN=redis://localhost:6379/0
+# Local development stays single-worker (safe default — no Redis, light footprint):
+CW_API_WORKERS=4
+#
+# Fleet telemetry (ADR-0005): a background collector polls every backend's normalized
+# capacity_snapshot() (off the hot path) and exposes aggregated + per-backend engine
+# internals THROUGH the gateway — JSON at /admin/fleet and cogniforge_fleet_* /
+# cogniforge_backend_* gauges. Clients scrape the gateway only, never engines. OFF by default.
+# Routing REQUIRES this collector (it supplies the per-backend health/load snapshots the router
+# scores). Enabling CW_API_ENABLE_ROUTING auto-starts it, but set it true explicitly for clarity.
+# POLL_INTERVAL_MS must stay well BELOW MAX_AGE_MS or snapshots go stale between polls and routing
+# collapses onto the fallback (the gateway warns: gateway_routing_poll_interval_too_high).
+CW_API_CAPACITY_COLLECTOR_ENABLED=true
+CW_API_CAPACITY_COLLECTOR_POLL_INTERVAL_MS=10000
+# Per-backend hard timeout for one capacity_snapshot() scrape (new 2026-06-18). Keep well
+# below the poll interval so a single hung backend can't consume the whole tick. Inert while
+# the collector is disabled above.
+CW_API_CAPACITY_COLLECTOR_POLL_TIMEOUT_MS=10000
+CW_API_CAPACITY_COLLECTOR_MAX_AGE_MS=60000
+# ── Backend capability refresher (U1-1 / CD-12A) ──────────────────────────────
+# Background aged store for the AUTHORITATIVE per-backend prefix-caching capability:
+# CONFIGURED floor seeded at startup from the fleet-config declaration
+# (enable_prefix_caching / --no-enable-prefix-caching), DISCOVERED upgrades from the
+# engine's own prefix-cache metric evidence. Slow cadence by design — capability only
+# changes on an engine restart. Consumed by the routing pool provider (gated by
+# CW_ROUTING_CAPABILITY_TRUTH_MODE below) and the CogniKV capability bridge (always).
+# Rollback: disable the refresher — consumers then FAIL CLOSED (locality denied), the
+# fleet stays routable. Observability: cogniforge_backend_capability_validated{source},
+# cogniforge_backend_snapshot_age_ms{snapshot_type="capability"},
+# cogniforge_backend_capability_refresh_errors_total.
+CW_API_CAPABILITY_REFRESH_ENABLED=true
+# CW_API_CAPABILITY_REFRESH_INTERVAL_MS=60000
+# CW_API_CAPABILITY_REFRESH_TIMEOUT_MS=5000
+# Staleness bound consumers classify entries against (stale => locality denied only;
+# routability preserved). Keep well above the refresh interval.
+# CW_API_CAPABILITY_MAX_AGE_MS=300000
+# ── Admin Dashboard (scenario 3) ──────────────────────────────────────────────
+# Mount the admin/dashboard app on the gateway and serve it from live platform data
+# (OFF = static/no live sources). ENFORCE = live data sources wired in.
+CW_API_MOUNT_DASHBOARD=true
+CW_DASHBOARD_LIVE_DATA_MODE=OFF
+# ── Startup GC tuning ──────────────────────────────────────────────────────────
+# After the durable startup graph is built and warm-up runs, the gateway does one
+# gc.collect() + gc.freeze() (so permanent objects are never re-scanned by later
+# collections) and raises the gen-0 threshold so collections fire less often under
+# high-allocation streaming. This cuts the gen-2 GC pauses that stall a worker tens of ms
+# (routing_hot_path_over_budget + TTFT/ITL p99 jitter). NOT gc.disable() — GC stays active
+# for new cyclic garbage. ON by default; set CW_API_GC_TUNE_ENABLED=false to keep stock GC.
+# CW_API_GC_TUNE_ENABLED=true
+# CW_API_GC_GEN0_THRESHOLD=50000
+# CW_API_GC_GEN1_THRESHOLD=10
+# CW_API_GC_GEN2_THRESHOLD=10
+# ── Routing — Core Router (src/cogniware/platform/routing/) ───────────────────
+# These CW_ROUTING_* vars configure the CORE ROUTER — CogniForge's backend-selection engine.
+# Verified against the code (the source of truth): routing lives in
+#   src/cogniware/platform/routing/core/      (filters + strategies: least_loaded, weighted_rr, …)
+#   src/cogniware/platform/routing/kv_aware/  (cache-locality routing)
+# The Core Router is the routing AUTHORITY.
+#
+# This is NOT Hydra. Hydra (src/cogniware/platform/hydra/, CW_FEATURE_HYDRA_*) is a SEPARATE,
+# advisory predictive-reactive SCHEDULER-POLICY module: it emits risk scores + recommendations
+# (accept/queue/reject/degrade/reroute) and "never enforces" — it contains no router/selection
+# code. (Some older docs/docstrings mislabel the router as "Hydra"; those are stale — the package
+# layout above is authoritative.)
+#
+# SHADOW→ENFORCE is a ONE-LINE flip of CW_ROUTING_MODE (nothing else changes). Start SHADOW
+# (router computes the route it WOULD take; requests still use the standard path — zero impact,
+# pure measurement). Promote to ENFORCE only after the SHADOW exit criteria hold AND a real
+# performance A/B passes on INDEPENDENT GPUs (the co-located sim cannot supply that — see the
+# routing-sim config header). Runbook: docs/runbooks/gateway-enforce-checklist.md.
+CW_ROUTING_ENABLED=true
+CW_ROUTING_MODE=ENFORCE                     # OFF | SHADOW | CANARY | ENFORCE | KILL_SWITCH
+CW_ROUTING_KILL_SWITCH=false
+CW_ROUTING_STRATEGY=weighted_round_robin    # least_loaded (load-aware; capacity-normalized) | weighted_round_robin | ...
+CW_ROUTING_MAX_CANDIDATE_BACKENDS=8
+# 1.0 ms = the authoritative routing-decision p95 budget (AGENTS.md §12); relaxation
+# requires an approved ADR. Over-budget is diagnostic (log + counter), never a request failure.
+CW_ROUTING_MAX_DECISION_LATENCY_MS=1.0
+CW_ROUTING_HOT_PATH_BUDGET_MS=1.0
+# GOVERNED relaxation credential (typed field — honors this .env like the knobs above):
+# budgets > 1.0 are rejected at config load unless this names an ADR that is REGISTERED in
+# src/cogniware/platform/routing/budget_relaxations.py (code-owned; empty today) with an
+# approved max >= the requested budget. Campaign harnesses additionally demote relaxed
+# runs to non-citable. Leave unset in every normal deployment.
+# CW_ROUTING_BUDGET_RELAXATION_ADR=ADR-0000
+# least_loaded herding control. ON (default): power-of-two-choices — sample two backends and
+# take the less loaded, which de-correlates concurrent / per-worker decisions so they don't all
+# stampede one "least loaded" backend on a stale poll (the classic herding the alternating-GPU
+# symptom showed). least_loaded now scores CAPACITY-NORMALIZED load (load_ratio = inflight/
+# max_num_seqs), so a throttled small-capacity replica correctly ranks as more loaded than a
+# busier large one. Set false ONLY to roll back to a deterministic global-min.
+# Homogeneous fleets under uniform load: prefer weighted_round_robin (least_loaded adds nothing).
+CW_ROUTING_POWER_OF_TWO_CHOICES=true
+# Local in-flight dampening: blend this worker's dispatches-since-poll into decision-time
+# load. OFF until the A/B records evidence (stale-poll herding fix — routing ticket 2026-07-12).
+CW_ROUTING_LOCAL_INFLIGHT_DAMPENING=false
+# Contention knee (sequences; 0=off): pressure's seq axis normalizes against the depth where
+# the model saturates compute (70B/H100 ~32), not max_num_seqs=256 — required for dampening
+# to move the margin brake (see routing ticket 2026-07-12).
+CW_ROUTING_CONTENTION_KNEE_SEQS=0
+# route-balance measurement pack (CD-05): read-only routing observability — per-decision counters
+# (decisions/backend, snapshot age+confidence, APC basis, eligible-share pairing) plus a
+# background fleet-balance sampler (route share vs expected from fleet-aggregated counter
+# deltas, idle fraction + coverage, KV residence). OFF = ZERO cogniforge_router_balance_*
+# series. Never alters request handling. Under CW_API_WORKERS>1 exactly one worker wins
+# the sampler election (file lock in PROMETHEUS_MULTIPROC_DIR); the rest stand by.
+CW_ROUTING_BALANCE_MEASUREMENT_ENABLED=false
+# Sampler cadence + windows (defaults: 15s tick; share window 20 ticks = 5 min; idle
+# window 240 ticks = 1 h).
+# CW_ROUTING_BALANCE_TICK_INTERVAL_S=15.0
+# CW_ROUTING_BALANCE_SHARE_WINDOW_TICKS=20
+# CW_ROUTING_BALANCE_IDLE_WINDOW_TICKS=240
+# ── Routing — Capability Truth (U1-1 / CD-12A) ────────────────────────────────
+# Whether the pool provider serves the STATIC per-type prefix-caching claim (today's
+# behavior) or the VALIDATED, aged capability from the background store above. Full
+# five-state lifecycle (this changes eligibility inputs):
+#   OFF (default)  = static claims; store ignored; byte-identical to the pre-truth provider.
+#   SHADOW         = static claims still served; divergence counted
+#                    (cogniforge_router_capability_divergence_total) — the promotion signal.
+#   CANARY         = RESERVED (CD12A-CR-04): rejected at startup with CANARY_NOT_IMPLEMENTED
+#                    until a deterministic selector exists — never silently ENFORCE.
+#   ENFORCE        = validated bit served: absent/false/stale/invalid capability =>
+#                    supports_prefix_caching=false in the pool snapshot => locality denied
+#                    (cogniforge_router_locality_denied_total{reason}); routability preserved.
+#   KILL_SWITCH    = static claims (identical to OFF).
+# Armed-leg evidence gate (CR-03 + CR-2006-02; pid-aware since CAP-R3-01, distinct-pid
+# since CAP-R4-01; per-GENERATION since CAP-R5-01): the readiness gauge
+# cogniforge_router_capability_truth_ready (liveall) IS adjudicated by
+# scripts/shadow-to-enforce/capability_ready_check.py on (pid, value) samples — WIRED
+# (U1-1 campaign spec change, 2026-08-03): EVERY armed leg execs it post-start via the
+# cognikv spec's spec_post_start_gate (the driver's start_leg seam — each gateway
+# restart is a new attestation domain), the parity leg additionally post-load via
+# spec_functional_leg_check, and the kv-aware runbook's Stage U2 gives the manual
+# form (--url http://127.0.0.1:9100/metrics).
+# The documented contract SPLITS BY ROUTING POSTURE (CR-76-03 — one contract for
+# every leg taught operators to false-NO-GO the routing-off drills):
+#   ROUTING ON  (--expect N / env): sentinel -1 samples skipped (inert dead or
+#     alive); worker identity is DISTINCT-PID (pid > 0; duplicates across ANY rows
+#     => malformed_sample); every NON-SENTINEL sample's pid must be LIVE (a
+#     hard-killed worker's stale file => dead_pid_sample, undeterminable liveness
+#     => liveness_unknown — both fail closed); LIVE non-sentinel COUNT must EQUAL
+#     the expected worker count (--expect wins, else HARNESS_EXPECTED_WORKERS, else
+#     CW_API_WORKERS); every live non-sentinel sample == 1 — alongside
+#     cogniforge_backend_capability_validated. One unready, missing, or stale-dead
+#     worker fails the leg; an unavailable expected count fails closed.
+#   ROUTING OFF (--expect-providerless; the drill legs): the pool provider — the
+#     sole readiness writer — never builds, so the family must be NONEMPTY and
+#     SENTINEL-ONLY (every sample exactly -1); any ready/unready sample =>
+#     non_sentinel_sample_present (something wrote readiness with no provider).
+# A MISSING readiness family FAILS in BOTH modes (no_samples, CR-76-01): the import
+# chain stamps the sentinel unconditionally and the gate runs post-/readyz, so
+# absence means a renamed family, wrong exposition, or truncated artifact.
+# Scope: prefix-caching ONLY (required-caps widening deferred —
+# docs/pending-functionality/routing-required-capability-truth.md). SHADOW-first.
+CW_ROUTING_CAPABILITY_TRUTH_MODE=OFF
+# ── KV-Aware Routing ──────────────────────────────────────────────────────────
+# A SEPARATE OFF→SHADOW→ENFORCE sub-rollout. Keep OFF until fleet routing is stable in ENFORCE,
+# then promote on its own cache-hit / TTFT gates (see the CogniKV benchmarking runbook).
+CW_KV_AWARE_ROUTING_ENABLED=false
+CW_KV_AWARE_ROUTING_MODE=OFF                # validate fleet routing first; this is a later sub-rollout
+CW_KV_AWARE_ROUTING_KILL_SWITCH=false
+# ── Routing — Tenant and Compatibility ───────────────────────────────────────
+# NOTE (CR-E83-04): CW_ROUTING_REQUIRE_TENANT_SCOPE_MATCH was a PHANTOM knob documented
+# here (the origin the other templates copied) — RoutingConfig has no such field and
+# extra="ignore" silently discarded it. Tenant-scope matching is enforced
+# unconditionally, derived from ALLOW_CROSS_TENANT_REUSE
+# (routing/kv_aware/scoring.py: require_tenant_scope_match = not allow_cross_tenant_reuse).
+CW_ROUTING_ALLOW_CROSS_TENANT_REUSE=false   # Must be false in production
+CW_ROUTING_REQUIRE_MODEL_REVISION_MATCH=false
+CW_ROUTING_REQUIRE_TOKENIZER_HASH_MATCH=true
+# ── Routing — Hotspot Avoidance ──────────────────────────────────────────────
+# ON so SHADOW can measure the would-shed/hotspot-avoided decisions (validates the logic that
+# steers traffic off an overloaded backend). Safe in SHADOW (computed, not acted on).
+CW_ROUTING_HOTSPOT_AVOIDANCE_ENABLED=true
+CW_ROUTING_MAX_BACKEND_LOAD_SKEW=0.7
+# ── Routing — KV-Aware Scoring Thresholds (ADR-0011) ─────────────────────────
+# The knobs that gate KV-aware ENFORCE. Locality is a load-gated TIE-BREAK: a cache-home backend is
+# preferred only when its pressure (max of seq-load and KV-cache usage) is within LOCALITY_MARGIN of
+# the least-loaded candidate AND at or below PRESSURE_CEILING; otherwise traffic SPILLS to a
+# less-loaded backend (metric: cogniforge_router_locality_declined_total{reason,mode}). These are the
+# NO-DEPLOY rollback levers if ENFORCE over-concentrates — the un-tunable weighting was the ADR-0010
+# failure mode. Rollback: raise nothing, LOWER the ceiling or set MARGIN=0 to spill sooner, or drop
+# CW_KV_AWARE_ROUTING_MODE to SHADOW. Requires backends to report KV usage (else pressure is
+# compute-blind seq-count and the spill brake is weak — see the 4xH100 ENFORCE runbook).
+CW_ROUTING_KV_LOCALITY_MARGIN=0.15          # 0..1; pressure band within which locality still wins
+# CogniKV hint actuation in the KV-aware strategy. Keep FALSE until the CogniKV
+# ENFORCE performance gate records a GO (docs/shadow-to-enforce/cognikv/).
+CW_ROUTING_COGNIKV_HINT_ENABLED=false
+CW_ROUTING_KV_PRESSURE_CEILING=0.85         # 0.1..1; above this a cache-home is never locality-preferred
+CW_ROUTING_KV_HOTSPOT_WEIGHT=0.1            # 0..1; route-share penalty weight (tie-break only)
+# ── U2-2 Mechanism A: spread cap on CogniKV hint follows — SHIPS OFF ─────────
+# Share-absolute band (F12 fix), FAMILY-AGNOSTIC follow-budget (L-15: applies
+# to cognikv, kv_fabric, and janus hint follows alike), windows scoped per
+# candidate domain (CR-U22-04): a hint gets locality credit only while the
+# hinted backend's recent windowed route share IN THIS CANDIDATE POOL is below
+# (1/n_eligible) x FAIRSHARE_MULT. Capped hints count as outcome=spread_capped
+# on their family's hint counter; SHADOW counts would-cap events
+# (cogniforge_router_hint_spread_cap_total{family,verdict}) without changing
+# routing. Armed modes REQUIRE hotspot avoidance ON and KV-aware ENFORCE
+# (CR-U22-08/L-11: the window is recorded only by enforced KV-aware
+# selections — the gateway REFUSES to start otherwise).
+CW_ROUTING_HINT_SPREAD_CAP_MODE=OFF         # OFF|SHADOW|ENFORCE|KILL_SWITCH (CANARY refused — CR-U22-05)
+CW_ROUTING_HINT_SPREAD_CAP_FAIRSHARE_MULT=1.25  # 1.0..4.0; 1.25 clamps run #21's 40.4% at ~31.25%
+CW_ROUTING_HINT_SPREAD_CAP_MIN_WINDOW=20    # 0..10000; window population below which the cap never binds
+# ── Routing — Metadata and Fingerprinting ────────────────────────────────────
+CW_ROUTING_METADATA_TTL_SECONDS=300
+CW_ROUTING_PREFIX_FINGERPRINTING_ENABLED=false
+CW_ROUTING_NATIVE_PASSTHROUGH_BYPASS_KV_AWARE=true
+CW_ROUTING_DETAILED_EXPLANATION_SAMPLE_RATE=0.01
+# ── Platform Logging (LoggingConfig — CW_ prefix) ────────────────────────────
+CW_LOGGING_ENABLED=true
+CW_LOG_LEVEL=WARNING                           # DEBUG | INFO | WARNING | ERROR | CRITICAL
+CW_LOG_FORMAT=json                          # json | text
+CW_LOG_STDOUT_ENABLED=true
+CW_LOG_STDERR_ENABLED=false
+CW_LOG_FILE_ENABLED=false
+# CW_LOG_FILE_PATH=/var/log/cogniforge/platform.log   # Required if CW_LOG_FILE_ENABLED=true
+CW_LOG_FILE_MAX_BYTES=104857600             # 100 MB per file
+CW_LOG_FILE_BACKUP_COUNT=10
+CW_LOG_FILE_RETENTION_DAYS=14
+CW_LOG_FILE_COMPRESS_ROTATED=true
+CW_LOG_FILE_MAX_TOTAL_BYTES=2147483648      # 2 GB total cap
+CW_LOG_FILE_FAIL_ON_WRITE_ERROR=false
+CW_LOG_QUEUE_ENABLED=true
+CW_LOG_QUEUE_MAX_SIZE=10000
+CW_LOG_QUEUE_OVERFLOW_POLICY=drop_newest    # drop_newest | drop_oldest | sample
+CW_LOG_QUEUE_FLUSH_TIMEOUT_SECONDS=5.0
+CW_LOG_SAMPLING_ENABLED=true
+CW_LOG_DEFAULT_SAMPLE_RATE=1.0             # 0.0–1.0
+CW_LOG_RATE_LIMIT_ENABLED=true
+CW_LOG_RATE_LIMIT_PER_EVENT_PER_MINUTE=60
+CW_LOG_REDACTION_ENABLED=true
+CW_LOG_REDACT_HEADERS=true
+CW_LOG_REDACT_URLS=true
+CW_LOG_INCLUDE_TRACE_CONTEXT=true
+CW_LOG_INCLUDE_REQUEST_CONTEXT=true
+CW_LOG_SHUTDOWN_FLUSH_TIMEOUT_SECONDS=10.0
+# Per-logger level overrides (JSON map of logger name → level). Works for CogniForge
+# modules AND third-party loggers. NOTE: httpx and httpcore are silenced to WARNING by
+# default (they log a per-request line, and httpx leaks the backend URL); list them here
+# to re-enable. Add uvicorn.access/uvicorn.error to quiet uvicorn's access lines / ASGI
+# tracebacks during load tests.
+# CW_LOG_MODULE_LEVELS={"cogniware.platform.admission": "DEBUG"}
+# Single-quoted: this file is both dotenv-parsed AND `set -a; source`d by the
+# campaign runbooks — an unquoted JSON value word-splits under bash and executes
+# `"WARNING",` as a command while exporting a truncated, invalid value
+# (4xH100 campaign finding, 2026-07-19).
+CW_LOG_MODULE_LEVELS='{"uvicorn.access": "WARNING", "uvicorn.error": "WARNING"}'
+CW_LOG_PRODUCTION_REQUIRE_REDACTION=true
+CW_LOG_PRODUCTION_DISALLOW_DEBUG=true
+CW_LOG_PRODUCTION_FAIL_IF_NO_DESTINATION=true
+# NOTE: there is intentionally no "log raw prompts" flag.
+#       Raw prompt content must never be logged. This is enforced in code.
+# ── Platform Config — Kill Switches (CW_KILL_SWITCH_ prefix) ─────────────────
+# Set any of these to "true" to immediately disable the named module.
+# Kill switches take absolute precedence over all other configuration.
+# CW_KILL_SWITCH_JANUS=false
+# CW_KILL_SWITCH_COGNIKV=false
+# CW_KILL_SWITCH_CASSANDRA=false
+# CW_KILL_SWITCH_KV_FABRIC=false
+# CW_KILL_SWITCH_KV_COMPRESSION=false
+# CW_KILL_SWITCH_SEMANTIC_CACHE=false
+# CW_KILL_SWITCH_HYDRA=false
+# CW_KILL_SWITCH_APOLLO=false
+# ── Platform Config — Platform Mode ───────────────────────────────────────────
+# The platform mode lever is CW_PLATFORM_MODE, set in the "Platform Mode" section near
+# the top of this file. (This duplicate placeholder was removed.)
+# ── Platform Reliability ──────────────────────────────────────────────────────
+# Rollout path: SHADOW (evaluate + record, never change request outcomes)
+# → CANARY (enforce for CANARY_PERCENT of traffic) → ENFORCE. The YAML baseline
+# (configs/reliability.yaml) starts at SHADOW; env vars here override it.
+# Opt-in like every other feature: flip ENABLED=true to begin the SHADOW soak.
+CW_FEATURE_RELIABILITY_ENABLED=false
+CW_FEATURE_RELIABILITY_MODE=SHADOW            # OFF | SHADOW | CANARY | ENFORCE | KILL_SWITCH
+CW_FEATURE_RELIABILITY_KILL_SWITCH=false
+# CW_RELIABILITY_CANARY_PERCENT=0.05          # fraction enforced in CANARY mode
+# CW_RELIABILITY_CANARY_SCOPE=tenant          # tenant | request (hash-bucket key)
+# Capability flags (all default to true)
+# CW_RELIABILITY_ENABLE_CIRCUIT_BREAKERS=true
+# CW_RELIABILITY_ENABLE_RETRY_POLICY=true
+# CW_RELIABILITY_ENABLE_BOUNDED_QUEUES=true
+# CW_RELIABILITY_ENABLE_BACKPRESSURE=true
+# CW_RELIABILITY_ENABLE_DEGRADED_MODE=true
+# CW_RELIABILITY_ENABLE_FALLBACK=true
+# CW_RELIABILITY_ENABLE_GRACEFUL_SHUTDOWN=true
+# CW_RELIABILITY_ENABLE_DEAD_LETTER=true
+# CW_RELIABILITY_ENABLE_WARMUP_VALIDATION=true
+# CW_RELIABILITY_ENABLE_CANCELLATION_TRACKING=true
+# Performance budgets
+# Escalation: NORMAL(0–0.8) → SOFT_LIMIT(0.8+) → HARD_LIMIT(0.90+) → SHEDDING(0.95+) → EMERGENCY(1.0)
+# CW_RELIABILITY_OVERLOAD_SOFT_LIMIT_RATIO=0.8
+# CW_RELIABILITY_OVERLOAD_HARD_LIMIT_RATIO=0.90
+# CW_RELIABILITY_OVERLOAD_SHEDDING_RATIO=0.95
+# CW_RELIABILITY_MAX_DECISION_LATENCY_MS=1.0
+# CW_RELIABILITY_CIRCUIT_BREAKER_DEFAULT_OPEN_MS=10000
+# CW_RELIABILITY_RETRY_BUDGET_RATIO=0.1
+CW_RELIABILITY_ALLOW_STREAMING_RETRY_AFTER_PARTIAL_OUTPUT=false   # NEVER true in production
+# CW_RELIABILITY_SHUTDOWN_DRAIN_TIMEOUT_MS=30000
+# CW_RELIABILITY_DEAD_LETTER_MAX_QUEUE=10000
+# CW_RELIABILITY_DETAILED_LOG_SAMPLE_RATE=0.01
+# ── Platform Config — Native Passthrough ──────────────────────────────────────
+# CW_NATIVE_PASSTHROUGH_BACKEND_ID=vllm-local
+# CW_NATIVE_PASSTHROUGH_BACKEND_TYPE=vllm
+# ── Workload Classifier (CW_WORKLOAD_CLASSIFIER_ prefix) ──────────────────────
+# Feature lifecycle
+CW_WORKLOAD_CLASSIFIER_ENABLED=true
+CW_WORKLOAD_CLASSIFIER_MODE=ENFORCE              # OFF | SHADOW | CANARY | ENFORCE | KILL_SWITCH
+CW_WORKLOAD_CLASSIFIER_KILL_SWITCH=false
+# Implementation — rule_based only until ML benchmark gate is approved
+CW_WORKLOAD_CLASSIFIER_IMPLEMENTATION=rule_based # rule_based | ml | hybrid
+CW_WORKLOAD_CLASSIFIER_ML_ENABLED=false          # Never true without benchmark gate approval
+CW_WORKLOAD_CLASSIFIER_ML_CANARY_PERCENT=0
+CW_WORKLOAD_CLASSIFIER_REQUIRE_BENCHMARK_GATES=true
+# Performance budget
+CW_WORKLOAD_CLASSIFIER_MAX_LATENCY_MS=1.0        # Hard budget; over-budget emits metric
+CW_WORKLOAD_CLASSIFIER_DETAILED_EXPLANATION_SAMPLE_RATE=0.01
+# Historical profile
+CW_WORKLOAD_CLASSIFIER_USE_HISTORICAL_PROFILE=true
+CW_WORKLOAD_CLASSIFIER_MAX_HISTORICAL_SNAPSHOT_AGE_MS=300000.0
+# Low-confidence handling
+CW_WORKLOAD_CLASSIFIER_LOW_CONFIDENCE_ACTION=safe_unknown  # safe_unknown | balanced | shadow_only
+CW_WORKLOAD_CLASSIFIER_LOW_CONFIDENCE_THRESHOLD=0.50
+# Primary workload type thresholds
+CW_WORKLOAD_CLASSIFIER_SHORT_CHAT_MAX_PROMPT_TOKENS=512
+CW_WORKLOAD_CLASSIFIER_SHORT_CHAT_MAX_OUTPUT_TOKENS=256
+CW_WORKLOAD_CLASSIFIER_LONG_CHAT_MIN_MESSAGES=8
+CW_WORKLOAD_CLASSIFIER_LONG_CONTEXT_MIN_PROMPT_TOKENS=8000
+CW_WORKLOAD_CLASSIFIER_DOCUMENT_MIN_PROMPT_TOKENS=4000
+CW_WORKLOAD_CLASSIFIER_CODE_GEN_MIN_OUTPUT_TOKENS=512
+CW_WORKLOAD_CLASSIFIER_BATCH_THRESHOLD=4
+# Risk flag thresholds
+CW_WORKLOAD_CLASSIFIER_NEAR_CONTEXT_LIMIT_RATIO=0.85
+CW_WORKLOAD_CLASSIFIER_HIGH_OUTPUT_LENGTH_TOKENS=2048
+CW_WORKLOAD_CLASSIFIER_HIGH_TOOL_SCHEMA_BYTES=4096
+# Prefix reuse thresholds
+CW_WORKLOAD_CLASSIFIER_HIGH_PREFIX_REUSE_MIN_RATE=0.6
+CW_WORKLOAD_CLASSIFIER_MEDIUM_PREFIX_REUSE_MIN_RATE=0.3
+# Speculation thresholds
+CW_WORKLOAD_CLASSIFIER_SPEC_CANDIDATE_MAX_PROMPT_TOKENS=4000
+CW_WORKLOAD_CLASSIFIER_SPEC_CANDIDATE_MIN_ACCEPTANCE_RATE=0.7
+CW_WORKLOAD_CLASSIFIER_SPEC_RISKY_MAX_OUTPUT_TOKENS=2048
+# SLO / deadline thresholds
+CW_WORKLOAD_CLASSIFIER_LATENCY_SENSITIVE_DEADLINE_MS=2000.0
+# Native baseline — MUST stay true when platform mode is NATIVE_PASSTHROUGH
+CW_WORKLOAD_CLASSIFIER_NATIVE_BASELINE_SAFE_ONLY=true
+CW_WORKLOAD_CLASSIFIER_PLATFORM_MODE=standard    # standard | native_passthrough
+# Safety guards — never enable in production without benchmark gate
+CW_WORKLOAD_CLASSIFIER_ALLOW_ML_WITHOUT_GATE=false
+# CW_WORKLOAD_CLASSIFIER_ENABLE_RAW_PROMPT_CAPTURE — intentionally absent; raw prompt capture is a privacy violation
+# Gateway integration (CW_API_ prefix) — wires the classifier into the request path.
+CW_API_ENABLE_WORKLOAD_CLASSIFIER_HOOKS=true     # false → classifier not in the request path
+CW_API_WORKLOAD_CLASSIFIER_CANARY_PERCENT=0      # 0-100: fraction steered under CANARY mode
+# Sample rate (0.0-1.0) for the per-request "workload_classified" observe log. Actionable
+# events (steering applied / fallback) are always logged; only the high-volume observe case
+# is sampled. Default 1.0; lower it (e.g. 0.01) under high QPS to bound log volume (§36).
+CW_API_WORKLOAD_CLASSIFIER_LOG_SAMPLE_RATE=1.0
+# ── QoS-SLO Management (CW_ prefix) ──────────────────────────────────────────
+# Feature lifecycle
+CW_FEATURE_QOS_ENABLED=true
+CW_FEATURE_QOS_MODE=ENFORCE              # OFF | SHADOW | CANARY | ENFORCE | KILL_SWITCH
+CW_FEATURE_QOS_KILL_SWITCH=false
+CW_QOS_CANARY_PERCENT=10.0
+CW_QOS_CANARY_SCOPE=tenant                # tenant | request — deterministic SHA-256 canary bucketing key
+CW_QOS_REQUIRE_BENCHMARK_GATES=false      # blocks ENFORCE *and* CANARY until a recorded perf GO
+# True ONLY when a consumer actually applies QoS decisions to request outcomes (admission
+# consuming decision.action — a tracked follow-up). While false, action-taken metrics
+# (shed/degradation-applied) stay silent even in ENFORCE; the would-do signal is
+# cogniforge_qos_shadow_mismatch_total. Never set true before that consumer exists.
+CW_QOS_GATEWAY_ACTUATION_WIRED=false
+# Performance budget
+CW_QOS_MAX_DECISION_LATENCY_MS=1.0       # Hard budget; over-budget emits metric
+CW_QOS_DETAILED_EXPLANATION_SAMPLE_RATE=0.01
+# Queue bounds — MUST be bounded; unbounded queues are forbidden
+CW_QOS_DEFAULT_MAX_QUEUE_DEPTH=1000
+CW_QOS_DEFAULT_MAX_QUEUE_WAIT_MS=10000.0
+CW_QOS_PER_TENANT_QUEUE_LIMIT=100
+# Snapshot staleness limits
+CW_QOS_SLO_SNAPSHOT_MAX_AGE_MS=30000.0
+CW_QOS_OVERLOAD_SNAPSHOT_MAX_AGE_MS=10000.0
+CW_QOS_FAIRNESS_SNAPSHOT_MAX_AGE_MS=15000.0
+# Deadline calculation
+CW_QOS_ENABLE_DEADLINE_CALCULATION=true
+CW_QOS_DEFAULT_REQUEST_TIMEOUT_MS=30000.0
+CW_QOS_TRUST_CLIENT_TIMEOUT=false        # Only true when auth context is validated
+# Fairness
+CW_QOS_ENABLE_FAIRNESS=true
+CW_QOS_STARVATION_GUARD_MAX_AGE_MS=30000.0
+CW_QOS_ENABLE_STARVATION_GUARD=true
+# Overload
+CW_QOS_ENABLE_OVERLOAD_CONTROL=true
+CW_QOS_OVERLOAD_ENTRY_THRESHOLD=0.85
+CW_QOS_OVERLOAD_EXIT_THRESHOLD=0.70
+# SLO policy source
+CW_QOS_SLO_POLICY_YAML_PATH=configs/slo-policies.yaml
+CW_QOS_POLICY_YAML_PATH=configs/qos-policies.yaml
+CW_QOS_DEFAULT_PRIORITY_CLASS=interactive_standard
+# Degradation
+CW_QOS_ENABLE_DEGRADATION=true
+CW_QOS_TOKEN_REDUCTION_FACTOR=0.5
+# Goodput tracking
+CW_QOS_ENABLE_GOODPUT_TRACKING=true
+# Native baseline
+CW_QOS_NATIVE_MODE_BEHAVIOR=PASSTHROUGH
+# ── Apollo — Optimization Planner (CW_ prefix) ───────────────────────────────
+# Feature lifecycle
+CW_FEATURE_APOLLO_ENABLED=false
+CW_FEATURE_APOLLO_MODE=OFF               # off | shadow | recommend | canary | enforce
+CW_FEATURE_APOLLO_KILL_SWITCH=false
+# Canary rollout
+CW_APOLLO_CANARY_PERCENT=0.0             # 0.0–1.0
+CW_APOLLO_CANARY_SCOPE=request           # request | tenant | model | deployment
+# Fail mode (fail_open=true → use static/fallback config on Apollo error)
+CW_APOLLO_FAIL_OPEN=true
+# Backends and dtypes (comma-separated allowlists)
+CW_APOLLO_DEFAULT_BACKEND=vllm
+CW_APOLLO_FALLBACK_BACKEND=vllm
+CW_APOLLO_ALLOWED_BACKENDS=vllm,sglang
+CW_APOLLO_ALLOWED_DTYPES=bf16,fp16
+CW_APOLLO_ALLOWED_KV_DTYPES=bf16,fp16,auto
+# Evidence and verification gates
+CW_APOLLO_REQUIRE_BENCHMARK_EVIDENCE=true
+CW_APOLLO_ALLOW_UNVERIFIED_PLANS=false
+# Planning bounds
+CW_APOLLO_MAX_PLAN_AGE_HOURS=24
+CW_APOLLO_MAX_CANDIDATES=8
+CW_APOLLO_MAX_PLAN_GENERATION_MS=2000
+# Governance gates (keep true in production)
+CW_APOLLO_REQUIRE_ADMIN_APPROVAL=true
+CW_APOLLO_REQUIRE_ROLLBACK_PLAN=true
+CW_APOLLO_REQUIRE_CERTIFICATION_FOR_RISKY_FEATURES=true
+# Approved-plan snapshot cache
+CW_APOLLO_APPROVED_PLAN_CACHE_MAX_ENTRIES=256
+CW_APOLLO_APPROVED_PLAN_CACHE_TTL_SECONDS=300
+# Explanation sampling
+CW_APOLLO_DETAILED_EXPLANATION_SAMPLE_RATE=0.1   # 0.0–1.0
+# Optional-module recommendation toggles
+CW_APOLLO_ENABLE_ENGINE_CONFIG_RECOMMENDATIONS=true
+CW_APOLLO_ENABLE_NATIVE_BASELINE_COMPARISON=true
+CW_APOLLO_ENABLE_LMCACHE_RECOMMENDATIONS=true
+CW_APOLLO_ENABLE_OPTIONAL_MODULE_RECOMMENDATIONS=true
+CW_APOLLO_ENABLE_JANUS_RECOMMENDATIONS=true
+CW_APOLLO_ENABLE_CASSANDRA_RECOMMENDATIONS=true
+CW_APOLLO_ENABLE_KV_FABRIC_RECOMMENDATIONS=false
+CW_APOLLO_ENABLE_KV_COMPRESSION_RECOMMENDATIONS=false
+CW_APOLLO_ENABLE_PPF_RECOMMENDATIONS=true
+# Config / hardware profile sources (consumed by the deployment config loader,
+# not by the feature-flag loader)
+# CW_APOLLO_CONFIG_PATH=/etc/cogniforge/apollo.yaml
+# CW_APOLLO_HARDWARE_PROFILE_PATH=/etc/cogniforge/apollo-hardware-profiles.yaml
+# ── AutoTuner (CW_ prefix) ───────────────────────────────────────────────────
+# Feature lifecycle
+CW_FEATURE_AUTOTUNER_ENABLED=false
+CW_FEATURE_AUTOTUNER_MODE=OFF            # off | shadow | canary | enforce
+CW_FEATURE_AUTOTUNER_KILL_SWITCH=false
+# Search algorithms
+CW_AUTOTUNER_ENABLE_GRID_SEARCH=true
+CW_AUTOTUNER_ENABLE_RANDOM_SEARCH=true
+CW_AUTOTUNER_ENABLE_LATIN_HYPERCUBE=true
+CW_AUTOTUNER_ENABLE_SUCCESSIVE_HALVING=true
+CW_AUTOTUNER_ENABLE_PARETO_FRONTIER=true
+# Evidence requirements — MUST stay true in production
+CW_AUTOTUNER_REQUIRE_SHARED_BENCHMARK_CORE=true
+CW_AUTOTUNER_REQUIRE_BENCHMARK_EVIDENCE=true
+CW_AUTOTUNER_REQUIRE_BENCHMARK_GATES=true
+CW_AUTOTUNER_REQUIRE_FULL_CONFIG_CAPTURE=true
+CW_AUTOTUNER_ALLOW_PARTIAL_RESULTS=false
+# Baselines
+CW_AUTOTUNER_ENABLE_BENCHMARK_LAB_BASELINE=true
+CW_AUTOTUNER_ENABLE_NATIVE_BASELINE_COMPARISON=true
+# Optional-module tuning
+CW_AUTOTUNER_ENABLE_APC_TUNING=true
+CW_AUTOTUNER_ENABLE_LMCACHE_TUNING=true
+CW_AUTOTUNER_ENABLE_JANUS_TUNING=true
+CW_AUTOTUNER_ENABLE_CASSANDRA_TUNING=true
+CW_AUTOTUNER_ENABLE_PPF_TUNING=true
+CW_AUTOTUNER_ENABLE_KV_AWARE_ROUTING_TUNING=true
+CW_AUTOTUNER_ENABLE_KV_COMPRESSION_TUNING=true
+# Safety — store_raw_prompts / raw key flags MUST stay false everywhere
+CW_AUTOTUNER_REDACTION_ENABLED=false
+CW_AUTOTUNER_RBAC_ENABLED=true
+CW_AUTOTUNER_AUDIT_ENABLED=true
+CW_AUTOTUNER_STORE_RAW_PROMPTS=false
+CW_AUTOTUNER_ALLOW_RAW_LMCACHE_KEYS=false
+CW_AUTOTUNER_ALLOW_RAW_REDIS_KEYS=false
+CW_AUTOTUNER_ALLOW_CROSS_TENANT_CACHE_REUSE=false
+# Bounds — search spaces and queries MUST stay bounded
+CW_AUTOTUNER_MAX_TRIALS=64
+CW_AUTOTUNER_MAX_CANDIDATES=256
+CW_AUTOTUNER_MAX_STUDY_DURATION_SECONDS=14400
+CW_AUTOTUNER_TRIAL_TIMEOUT_SECONDS=1800
+CW_AUTOTUNER_MAX_CONCURRENT_STUDIES=2
+CW_AUTOTUNER_MAX_CONCURRENT_TRIALS=1
+CW_AUTOTUNER_MAX_SEARCH_DIMENSIONS=12
+CW_AUTOTUNER_MAX_VALUES_PER_PARAMETER=16
+CW_AUTOTUNER_EXPLOSIVE_CANDIDATE_THRESHOLD=512
+CW_AUTOTUNER_DEFAULT_PAGE_SIZE=25
+CW_AUTOTUNER_MAX_PAGE_SIZE=100
+# Evidence freshness
+CW_AUTOTUNER_EVIDENCE_FRESH_HOURS=72
+CW_AUTOTUNER_EVIDENCE_STALE_HOURS=336
+# ── Durable Persistence (PostgreSQL control-plane store) ──────────────────────
+# Default OFF → in-memory backend; local-dev and tests need no database.
+# Enable + backend=postgres for durable control-plane state. Install the driver
+# with: uv sync --extra postgres
+CW_PERSISTENCE_ENABLED=false
+CW_PERSISTENCE_MODE=OFF                      # OFF | SHADOW | CANARY | ENFORCE | KILL_SWITCH
+CW_PERSISTENCE_KILL_SWITCH=false
+CW_PERSISTENCE_BACKEND=in_memory            # in_memory | postgres
+# DSN is a secret — never commit a real value. Load via env or a mounted secret file.
+CW_PERSISTENCE_POSTGRES_DSN=postgresql://localhost:5432/cogniforge
+CW_PERSISTENCE_POSTGRES_TLS=false
+CW_PERSISTENCE_SCHEMA=cogniforge
+CW_PERSISTENCE_POOL_MIN_SIZE=1
+CW_PERSISTENCE_POOL_MAX_SIZE=8
+CW_PERSISTENCE_CONNECT_TIMEOUT_SECONDS=5.0
+CW_PERSISTENCE_COMMAND_TIMEOUT_SECONDS=10.0
+CW_PERSISTENCE_ACQUIRE_TIMEOUT_SECONDS=5.0
+CW_PERSISTENCE_HEALTH_CHECK_TIMEOUT_SECONDS=2.0
+CW_PERSISTENCE_AUTO_MIGRATE=true
+CW_PERSISTENCE_MIGRATION_LOCK_TIMEOUT_SECONDS=30.0
+# Dev convenience: degrade to in-memory if Postgres is unreachable. MUST be false in
+# production/staging so an unreachable durable backend fails readiness.
+CW_PERSISTENCE_FALLBACK_TO_MEMORY=true
+# ── Artifact Store (provider-neutral byte storage) ────────────────────────────
+# Default OFF → in-memory backend; local-dev and tests need no filesystem/object store.
+CW_ARTIFACT_STORE_ENABLED=false
+CW_ARTIFACT_STORE_MODE=OFF                   # OFF | SHADOW | CANARY | ENFORCE | KILL_SWITCH
+CW_ARTIFACT_STORE_KILL_SWITCH=false
+CW_ARTIFACT_STORE_BACKEND=in_memory         # in_memory | filesystem | external_object_store
+CW_ARTIFACT_STORE_ROOT=.runtime/cogniforge/artifacts
+# External object-store interface (provider-neutral; needs an injected client).
+CW_ARTIFACT_STORE_EXTERNAL_ENDPOINT=
+CW_ARTIFACT_STORE_EXTERNAL_ACCESS_KEY=
+# Secret — never commit a real value. Load via env or a mounted secret file.
+CW_ARTIFACT_STORE_EXTERNAL_SECRET_KEY=
+CW_ARTIFACT_STORE_EXTERNAL_PREFIX=cogniforge
+CW_ARTIFACT_STORE_MAX_ARTIFACT_BYTES=268435456
+CW_ARTIFACT_STORE_MAX_LIST_RESULTS=1000
+CW_ARTIFACT_STORE_REQUIRE_CLASSIFICATION=true
+CW_ARTIFACT_STORE_HEALTH_CHECK_TIMEOUT_SECONDS=2.0
+# Dev convenience: degrade to in-memory if the backend fails to start. MUST be false in
+# production/staging.
+CW_ARTIFACT_STORE_FALLBACK_TO_MEMORY=true
+
+

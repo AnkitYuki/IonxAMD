@@ -1,0 +1,29 @@
+{
+  "backends": [
+    {
+      "url": "http://localhost:8001",
+      "container_url": "http://host.docker.internal:8001",
+      "health": 200,
+      "models": [
+        "llama-3.3-70b-spec"
+      ],
+      "max_model_len": 131072,
+      "auth": "none",
+      "error": "",
+      "models_status": 200
+    },
+    {
+      "url": "http://localhost:8002",
+      "container_url": "http://host.docker.internal:8002",
+      "health": 200,
+      "models": [
+        "llama-3.3-70b-spec"
+      ],
+      "max_model_len": 131072,
+      "auth": "none",
+      "error": "",
+      "models_status": 200
+    }
+  ],
+  "proxy_env_ignored": []
+}

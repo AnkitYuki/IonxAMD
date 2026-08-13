@@ -1,0 +1,73 @@
+services:
+  vllm-1:
+    image: vllm/vllm-openai-rocm:v0.23.0
+    network_mode: "host"
+    cap_add: [SYS_NICE, SYS_PTRACE]
+    container_name: vllm-tp8-dp1-fp8
+    volumes:
+      - "${MODEL_CACHE:-./data}:/root/.cache/huggingface/hub"
+      - /opt/amd-libdrm:/opt/amd-libdrm:ro
+      - /opt/amdgpu/share/libdrm:/opt/amdgpu/share/libdrm:ro
+    shm_size: 64g
+    ipc: host
+    devices: [/dev/kfd, /dev/dri]
+    group_add: [video, render]
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+      memlock: -1
+    environment:
+      - PYTHONHASHSEED=0
+      # Island A, all 8 GPUs = one TP group. HIP 8-15 = physical 0-7.
+      # HIP 7 (physical 15, PCI 74:00.0) excluded.
+      - HIP_VISIBLE_DEVICES=8,9,10,11,12,13,14,15
+      - PYTORCH_ROCM_ARCH=gfx942
+      - LD_LIBRARY_PATH=/opt/amd-libdrm
+      - VLLM_ENGINE_READY_TIMEOUT_S=3600
+      - VLLM_USE_V2_MODEL_RUNNER=1
+      # --- AMD tuned-kernel path (AITER). Confirmed active on the FP8 model:
+      #     look for "Selected AiterPreshuffledPerTokenFp8ScaledMMLinearKernel"
+      #     and rms_norm=['aiter','native'] in the startup log.
+      - VLLM_ROCM_USE_AITER=1
+      - TORCH_BLAS_PREFER_HIPBLASLT=1    # hipBLASLt GEMM path, faster on gfx942
+      - HIP_FORCE_DEV_KERNARG=1          # kernel args via device memory
+      - HSA_NO_SCRATCH_RECLAIM=1         # keep scratch between launches
+      # AITER GEMM configs are cached here; persisting the dir across restarts
+      # avoids re-deriving them and lets a future tuning pass be reused.
+      - AITER_CONFIG_DIR=/root/.cache/aiter
+      # OPTIONAL A/B ONLY - do not enable for the baseline sweep.
+      # vLLM currently falls back to the generic ROCM_ATTN backend because
+      # TURBOQUANT is incompatible with fp8 KV cache. Forcing an AITER attention
+      # backend is worth measuring as a separate leg:
+      # - VLLM_ATTENTION_BACKEND=ROCM_AITER_FA
+      - OMP_NUM_THREADS=8
+      - MKL_NUM_THREADS=8
+      - HF_TOKEN=${HF_TOKEN}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 60
+      start_period: 45m
+    command: >
+      RedHatAI/Llama-3.3-70B-Instruct-FP8-dynamic
+      --performance-mode throughput
+      --async-scheduling
+      --gpu-memory-utilization 0.92
+      --dtype 'auto'
+      --max-model-len 'auto'
+      --no-enable-prefix-caching
+      --enable-chunked-prefill
+      --max-num-batched-tokens 65536
+      --max-num-seqs 2048
+      --tensor-parallel-size 8
+      --data-parallel-size 1
+      --kv-cache-dtype fp8
+      --distributed-executor-backend mp
+      --api-server-count 1
+      --renderer-num-workers 8
+      --generation-config vllm
+      --seed 42
+      --trust-remote-code
+      --host 0.0.0.0
+      --port 8000
+    security_opt: ["seccomp=unconfined"]

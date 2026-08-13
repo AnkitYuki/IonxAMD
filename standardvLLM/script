@@ -1,0 +1,1 @@
+for i in $(seq 0 15); do HIP_VISIBLE_DEVICES=$i python3 -c "import ctypes,os; h=ctypes.CDLL('libamdhip64.so'); h.hipDeviceGetPCIBusId.argtypes=[ctypes.c_char_p,ctypes.c_int,ctypes.c_int]; b=ctypes.create_string_buffer(64); h.hipDeviceGetPCIBusId(b,64,0); print(os.environ['HIP_VISIBLE_DEVICES'],'->',b.value.decode())"; done

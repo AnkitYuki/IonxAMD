@@ -1,0 +1,190 @@
+# 8 GPUs, 2 vLLM engines, TP4 x DP1 each, EAGLE3 speculative decoding.
+#
+# GPU LAYOUT (alpha01) - both engines inside island A
+#   vllm-0 : HIP 8,9,10,11    -> physical 0,1,2,3
+#   vllm-1 : HIP 12,13,14,15  -> physical 4,5,6,7
+#   HIP 7 (physical 15, PCI 74:00.0, ECC fault) excluded.
+#
+#   NOTE ON DEVICE INDICES: HANDOFF_SPECDEC_HIVE0.md states
+#   "Hive 0 = HIP_VISIBLE_DEVICES=0,1,2,3,4,5,6,7" and forbids 8..15. On this
+#   image (vllm-openai-rocm:v0.23.0) amd-smi shows the opposite mapping:
+#   HIP 8-15 = physical 0-7 (island A), and HIP 7 = physical 15 = the ECC card.
+#   The values below follow the VERIFIED amd-smi mapping. Run
+#   ./preflight-gpus.sh 8,9,10,11,12,13,14,15 before every launch and resolve
+#   the discrepancy with the handoff author before publishing anything.
+#
+# ATTENTION BACKEND: Triton, not AITER. Per the operator addendum, AITER's
+# preshuffled KV layout breaks EAGLE3 multi-token verification on gfx942 MHA.
+# AITER stays ON for GEMM / MoE / sampler; only attention moves to Triton.
+# Set at both target level (--attention-backend) and inside the speculative
+# config (nested attention_backend, available on 0.23 but not on 0.18).
+#
+# WEIGHTS: both target and draft are pre-cached at /mnt/nvme0/hf_hub_cache.
+#   amd/Llama-3.3-70B-Instruct-FP8-KV          68 G  (cached)
+#   yuhuili/EAGLE3-LLaMA3.3-Instruct-70B      3.0 G  (cached)
+# MODEL_ID defaults to RedHatAI/...-FP8-dynamic for continuity with the
+# existing baseline sweep - that target is NOT in this cache and will pull
+# ~68 G on first start. To use the already-cached target instead:
+#   export MODEL_ID=amd/Llama-3.3-70B-Instruct-FP8-KV
+# but note that changes the baseline your speedup is measured against.
+#
+# START AT k=1: the handoff's first smoke on this hardware FAILED its gate
+# (acceptance_length_mean 1.03 against a required 1.5, acceptance rate 3.1%).
+# Run k=1 at low concurrency and check acceptance before any full sweep:
+#   export NUM_SPEC_TOKENS=1
+
+services:
+  # ---- vllm-0: TP4 x DP1, HIP 8-11 -> physical 0-3 ---------------------------
+  vllm-0:
+    image: ${VLLM_IMAGE:-rocm/vllm:rocm7.14.0_cdna_ubuntu24.04_py3.14_pytorch_2.11.0_vllm_0.23.0}
+    network_mode: "host"
+    cap_add: [SYS_NICE, SYS_PTRACE]
+    container_name: vllm-0-tp4-pd
+    volumes:
+      - "${HF_HUB_CACHE_DIR:-/mnt/nvme0/hf_hub_cache}:/root/.cache/huggingface/hub"
+      - /mnt/nvme3/triton_cache:/root/.cache/triton
+      - /opt/amd-libdrm:/opt/amd-libdrm:ro
+      - /opt/amdgpu/share/libdrm:/opt/amdgpu/share/libdrm:ro
+    shm_size: 64g
+    ipc: host
+    security_opt:
+      - seccomp=unconfined
+    cap_add:
+      - SYS_PTRACE
+    group_add:
+      - "${VIDEO_GID:-44}"
+      - "${RENDER_GID:-109}"
+    devices: [/dev/kfd, /dev/dri]
+    group_add: [video, render]
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+      memlock: -1
+    environment:
+      - PYTHONHASHSEED=0
+      - HIP_VISIBLE_DEVICES=8,9,10,11
+      - PYTORCH_ROCM_ARCH=gfx942
+      - LD_LIBRARY_PATH=/opt/amd-libdrm
+      - VLLM_ENGINE_READY_TIMEOUT_S=3600
+      - VLLM_USE_V2_MODEL_RUNNER=1
+      # AITER ON for GEMM / MoE / sampler. Attention is Triton (see header).
+      - VLLM_ROCM_USE_AITER=1
+      - TORCH_BLAS_PREFER_HIPBLASLT=1
+      - HIP_FORCE_DEV_KERNARG=1
+      - HSA_NO_SCRATCH_RECLAIM=1
+      - AITER_CONFIG_DIR=/root/.cache/aiter
+      - OMP_NUM_THREADS=8
+      - MKL_NUM_THREADS=8
+      - HF_TOKEN=${HF_TOKEN}
+      - UCX_TLS="cuda_ipc,cuda_copy,tcp"
+      - UCX_CUDA_IPC_ENABLE_GET_ZCOPY="on"
+      - VIDEO_GID=44
+      - RENDER_GID=109
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8001/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 60
+      start_period: 45m
+    command: >
+      ${MODEL_ID:-RedHatAI/Llama-3.3-70B-Instruct-FP8-dynamic}
+      --served-model-name ${SERVED_NAME:-llama-3.3-70b-spec}
+      --performance-mode throughput
+      --async-scheduling
+      --gpu-memory-utilization 0.92
+      --dtype auto
+      --max-model-len 'auto'
+      --no-enable-prefix-caching
+      --enable-chunked-prefill
+      --max-num-batched-tokens 32768
+      --max-num-seqs 1024
+      --tensor-parallel-size 4
+      --data-parallel-size 1
+      --kv-cache-dtype fp8
+      --attention-backend TRITON_ATTN
+      --kv-transfer-config '{"kv_connector": "NixlConnector", "kv_role": "kv_both", "kv_load_failure_policy": "recompute"}'
+      --distributed-executor-backend mp
+      --api-server-count 1
+      --renderer-num-workers 8
+      --generation-config vllm
+      --seed 42
+      --trust-remote-code
+      --host 0.0.0.0
+      --port 8001
+    security_opt: ["seccomp=unconfined"]
+
+  # ---- vllm-1: TP4 x DP1, HIP 12-15 -> physical 4-7 --------------------------
+  vllm-1:
+    image: ${VLLM_IMAGE:-rocm/vllm:rocm7.14.0_cdna_ubuntu24.04_py3.14_pytorch_2.11.0_vllm_0.23.0}
+    network_mode: "host"
+    cap_add: [SYS_NICE, SYS_PTRACE]
+    container_name: vllm-1-tp4-pd
+    volumes:
+      - "${HF_HUB_CACHE_DIR:-/mnt/nvme0/hf_hub_cache}:/root/.cache/huggingface/hub"
+      - /mnt/nvme3/triton_cache:/root/.cache/triton
+      - /opt/amd-libdrm:/opt/amd-libdrm:ro
+      - /opt/amdgpu/share/libdrm:/opt/amdgpu/share/libdrm:ro
+    shm_size: 64g
+    ipc: host
+    security_opt:
+      - seccomp=unconfined
+    cap_add:
+      - SYS_PTRACE
+    group_add:
+      - "${VIDEO_GID:-44}"
+      - "${RENDER_GID:-109}"
+    devices: [/dev/kfd, /dev/dri]
+    group_add: [video, render]
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+      memlock: -1
+    environment:
+      - PYTHONHASHSEED=0
+      - HIP_VISIBLE_DEVICES=12,13,14,15
+      - PYTORCH_ROCM_ARCH=gfx942
+      - LD_LIBRARY_PATH=/opt/amd-libdrm
+      - VLLM_ENGINE_READY_TIMEOUT_S=3600
+      - VLLM_USE_V2_MODEL_RUNNER=1
+      - VLLM_ROCM_USE_AITER=1
+      - TORCH_BLAS_PREFER_HIPBLASLT=1
+      - HIP_FORCE_DEV_KERNARG=1
+      - HSA_NO_SCRATCH_RECLAIM=1
+      - AITER_CONFIG_DIR=/root/.cache/aiter
+      - OMP_NUM_THREADS=8
+      - MKL_NUM_THREADS=8
+      - HF_TOKEN=${HF_TOKEN}
+      - UCX_TLS="cuda_ipc,cuda_copy,tcp"
+      - UCX_CUDA_IPC_ENABLE_GET_ZCOPY="on"
+      - VIDEO_GID=44
+      - RENDER_GID=109
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8002/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 60
+      start_period: 45m
+    command: >
+      ${MODEL_ID:-RedHatAI/Llama-3.3-70B-Instruct-FP8-dynamic}
+      --served-model-name ${SERVED_NAME:-llama-3.3-70b-spec}
+      --performance-mode throughput
+      --async-scheduling
+      --gpu-memory-utilization 0.92
+      --dtype auto
+      --max-model-len 'auto'
+      --no-enable-prefix-caching
+      --enable-chunked-prefill
+      --max-num-batched-tokens 32768
+      --max-num-seqs 1024
+      --tensor-parallel-size 4
+      --data-parallel-size 1
+      --kv-cache-dtype fp8
+      --attention-backend TRITON_ATTN
+      --kv-transfer-config '{"kv_connector": "NixlConnector", "kv_role": "kv_both", "kv_load_failure_policy": "recompute"}'
+      --distributed-executor-backend mp
+      --api-server-count 1
+      --renderer-num-workers 8
+      --generation-config vllm
+      --seed 42
+      --trust-remote-code
+      --host 0.0.0.0
+      --port 8002
+    security_opt: ["seccomp=unconfined"]

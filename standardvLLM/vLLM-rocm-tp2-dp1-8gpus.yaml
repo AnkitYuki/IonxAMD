@@ -1,0 +1,208 @@
+services:
+  vllm-1:
+    image: vllm/vllm-openai-rocm:v0.23.0
+    network_mode: "host"
+    cap_add: [SYS_NICE, SYS_PTRACE]
+    container_name: 1-TP2-DP1-vllm
+    volumes:
+      - "${MODEL_CACHE:-./data}:/root/.cache/huggingface/hub"
+      - /opt/amd-libdrm:/opt/amd-libdrm:ro
+      - /opt/amdgpu/share/libdrm:/opt/amdgpu/share/libdrm:ro
+    shm_size: 32g
+    ipc: host
+    devices: [/dev/kfd, /dev/dri]
+    group_add: [video, render]
+    environment:
+      - PYTHONHASHSEED=0
+      - HIP_VISIBLE_DEVICES=8,9          # = physical 0,1 (island A)
+      - PYTORCH_ROCM_ARCH=gfx942
+      - LD_LIBRARY_PATH=/opt/amd-libdrm
+      - VLLM_ENGINE_READY_TIMEOUT_S=3600
+      - VLLM_USE_V2_MODEL_RUNNER=1
+      - OMP_NUM_THREADS=8
+      - MKL_NUM_THREADS=8
+      - HF_TOKEN=${HF_TOKEN}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8001/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 60
+      start_period: 45m
+    command: >
+      meta-llama/Llama-3.3-70B-Instruct
+      --performance-mode throughput
+      --async-scheduling
+      --gpu-memory-utilization 0.92
+      --dtype bfloat16
+      --max-model-len 'auto'
+      --no-enable-prefix-caching
+      --enable-chunked-prefill
+      --max-num-batched-tokens 16384
+      --max-num-seqs 512
+      --tensor-parallel-size 2
+      --data-parallel-size 1
+      --kv-cache-dtype fp8
+      --distributed-executor-backend mp
+      --api-server-count 2
+      --renderer-num-workers 4
+      --seed 42
+      --trust-remote-code
+      --host 0.0.0.0
+      --port 8001
+    security_opt: ["seccomp=unconfined"]
+
+  vllm-2:
+    image: vllm/vllm-openai-rocm:v0.23.0
+    network_mode: "host"
+    cap_add: [SYS_NICE, SYS_PTRACE]
+    container_name: 2-TP2-DP1-vllm
+    volumes:
+      - "${MODEL_CACHE:-./data}:/root/.cache/huggingface/hub"
+      - /opt/amd-libdrm:/opt/amd-libdrm:ro
+      - /opt/amdgpu/share/libdrm:/opt/amdgpu/share/libdrm:ro
+    shm_size: 32g
+    ipc: host
+    devices: [/dev/kfd, /dev/dri]
+    group_add: [video, render]
+    environment:
+      - PYTHONHASHSEED=0
+      - HIP_VISIBLE_DEVICES=10,11        # = physical 2,3 (island A)
+      - PYTORCH_ROCM_ARCH=gfx942
+      - LD_LIBRARY_PATH=/opt/amd-libdrm
+      - VLLM_ENGINE_READY_TIMEOUT_S=3600
+      - VLLM_USE_V2_MODEL_RUNNER=1
+      - OMP_NUM_THREADS=8
+      - MKL_NUM_THREADS=8
+      - HF_TOKEN=${HF_TOKEN}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8002/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 60
+      start_period: 45m
+    command: >
+      meta-llama/Llama-3.3-70B-Instruct
+      --performance-mode throughput
+      --async-scheduling
+      --gpu-memory-utilization 0.92
+      --dtype bfloat16
+      --max-model-len 'auto'
+      --no-enable-prefix-caching
+      --enable-chunked-prefill
+      --max-num-batched-tokens 16384
+      --max-num-seqs 512
+      --tensor-parallel-size 2
+      --data-parallel-size 1
+      --kv-cache-dtype fp8
+      --distributed-executor-backend mp
+      --api-server-count 2
+      --renderer-num-workers 4
+      --seed 42
+      --trust-remote-code
+      --host 0.0.0.0
+      --port 8002
+    security_opt: ["seccomp=unconfined"]
+
+  vllm-3:
+    image: vllm/vllm-openai-rocm:v0.23.0
+    network_mode: "host"
+    cap_add: [SYS_NICE, SYS_PTRACE]
+    container_name: 3-TP2-DP1-vllm
+    volumes:
+      - "${MODEL_CACHE:-./data}:/root/.cache/huggingface/hub"
+      - /opt/amd-libdrm:/opt/amd-libdrm:ro
+      - /opt/amdgpu/share/libdrm:/opt/amdgpu/share/libdrm:ro
+    shm_size: 32g
+    ipc: host
+    devices: [/dev/kfd, /dev/dri]
+    group_add: [video, render]
+    environment:
+      - PYTHONHASHSEED=0
+      - HIP_VISIBLE_DEVICES=12,13        # = physical 4,5 (island A)
+      - PYTORCH_ROCM_ARCH=gfx942
+      - LD_LIBRARY_PATH=/opt/amd-libdrm
+      - VLLM_ENGINE_READY_TIMEOUT_S=3600
+      - VLLM_USE_V2_MODEL_RUNNER=1
+      - OMP_NUM_THREADS=8
+      - MKL_NUM_THREADS=8
+      - HF_TOKEN=${HF_TOKEN}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8003/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 60
+      start_period: 45m
+    command: >
+      meta-llama/Llama-3.3-70B-Instruct
+      --performance-mode throughput
+      --async-scheduling
+      --gpu-memory-utilization 0.92
+      --dtype bfloat16
+      --max-model-len 'auto'
+      --no-enable-prefix-caching
+      --enable-chunked-prefill
+      --max-num-batched-tokens 16384
+      --max-num-seqs 512
+      --tensor-parallel-size 2
+      --data-parallel-size 1
+      --kv-cache-dtype fp8
+      --distributed-executor-backend mp
+      --api-server-count 2
+      --renderer-num-workers 4
+      --seed 42
+      --trust-remote-code
+      --host 0.0.0.0
+      --port 8003
+    security_opt: ["seccomp=unconfined"]
+
+  vllm-4:
+    image: vllm/vllm-openai-rocm:v0.23.0
+    network_mode: "host"
+    cap_add: [SYS_NICE, SYS_PTRACE]
+    container_name: 4-TP2-DP1-vllm
+    volumes:
+      - "${MODEL_CACHE:-./data}:/root/.cache/huggingface/hub"
+      - /opt/amd-libdrm:/opt/amd-libdrm:ro
+      - /opt/amdgpu/share/libdrm:/opt/amdgpu/share/libdrm:ro
+    shm_size: 32g
+    ipc: host
+    devices: [/dev/kfd, /dev/dri]
+    group_add: [video, render]
+    environment:
+      - PYTHONHASHSEED=0
+      - HIP_VISIBLE_DEVICES=14,15        # = physical 6,7 (island A)
+      - PYTORCH_ROCM_ARCH=gfx942
+      - LD_LIBRARY_PATH=/opt/amd-libdrm
+      - VLLM_ENGINE_READY_TIMEOUT_S=3600
+      - VLLM_USE_V2_MODEL_RUNNER=1
+      - OMP_NUM_THREADS=8
+      - MKL_NUM_THREADS=8
+      - HF_TOKEN=${HF_TOKEN}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8004/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 60
+      start_period: 45m
+    command: >
+      meta-llama/Llama-3.3-70B-Instruct
+      --performance-mode throughput
+      --async-scheduling
+      --gpu-memory-utilization 0.92
+      --dtype bfloat16
+      --max-model-len 'auto'
+      --no-enable-prefix-caching
+      --enable-chunked-prefill
+      --max-num-batched-tokens 16384
+      --max-num-seqs 512
+      --tensor-parallel-size 2
+      --data-parallel-size 1
+      --kv-cache-dtype fp8
+      --distributed-executor-backend mp
+      --api-server-count 2
+      --renderer-num-workers 4
+      --seed 42
+      --trust-remote-code
+      --host 0.0.0.0
+      --port 8004
+    security_opt: ["seccomp=unconfined"]

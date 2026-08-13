@@ -1,0 +1,130 @@
+x-vllm-env: &vllm-env
+  HF_TOKEN: ${HF_TOKEN:-}
+  HUGGING_FACE_HUB_TOKEN: ${HF_TOKEN:-}
+  HF_HOME: ~/.cache/huggingface
+  HF_HUB_OFFLINE: "1"
+  LD_LIBRARY_PATH: /opt/amd-libdrm
+  PYTORCH_ROCM_ARCH: gfx942
+  VLLM_LOGGING_LEVEL: WARNING
+
+x-vllm-command: &vllm-command
+  - ${MODEL_ID_OR_PATH:-replace-me-with-hf-repo-id}
+  - --served-model-name
+  - ${SERVED_MODEL_NAME:-benchmark-model}
+  - --host
+  - 0.0.0.0
+  - --port
+  - "8000"
+  - --tensor-parallel-size
+  - "6"
+  - --performance-mode
+  - throughput
+  - --distributed-executor-backend
+  - mp
+  - --dtype
+  - ${DTYPE:-bfloat16}
+  - --kv-cache-dtype
+  - ${KV_CACHE_DTYPE:-auto}
+  - --gpu-memory-utilization
+  - ${GPU_MEMORY_UTILIZATION:-0.92}
+  - --max-model-len
+  - ${MAX_MODEL_LEN:-8192}
+  - --max-num-seqs
+  - ${MAX_NUM_SEQS_PER_ENGINE:-768}
+  - --max-num-batched-tokens
+  - ${MAX_NUM_BATCHED_TOKENS:-65536}
+  - --renderer-num-workers
+  - ${RENDERER_NUM_WORKERS:-15}
+  - --enable-chunked-prefill
+  - --async-scheduling
+
+x-vllm-service: &vllm-service
+  image: ${VLLM_IMAGE:-vllm/vllm-openai-rocm:v0.23.0}
+  restart: unless-stopped
+  user: "0:0"
+  ipc: host
+  shm_size: 64gb
+  security_opt:
+    - seccomp=unconfined
+  cap_add:
+    - SYS_PTRACE
+  group_add:
+    - "${VIDEO_GID:-44}"
+    - "${RENDER_GID:-109}"
+  devices:
+    - /dev/kfd
+    - /dev/dri
+  ulimits:
+    nofile:
+      soft: 262144
+      hard: 262144
+    memlock: -1
+    stack: 67108864
+  entrypoint: ["vllm", "serve"]
+  command: *vllm-command
+  volumes:
+    - ${AMD_LIBDRM_HOST_DIR:-/opt/amd-libdrm}:/opt/amd-libdrm:ro
+    - ${AMDGPU_SHARE_HOST_DIR:-/opt/amdgpu/share/libdrm}:/opt/amdgpu/share/libdrm:ro
+    - ${HF_CACHE_DIR:-/mnt/nvme1/hf-cache}:/root/.cache/huggingface
+  healthcheck:
+    test:
+      [
+        "CMD-SHELL",
+        "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read()\"",
+      ]
+    interval: 30s
+    timeout: 10s
+    retries: 20
+    start_period: 30m
+  stop_grace_period: 5m
+  networks:
+    - vllm-net
+
+services:
+  vllm-a:
+    <<: *vllm-service
+    container_name: vllm-a
+    environment:
+      <<: *vllm-env
+      HIP_VISIBLE_DEVICES: ${HIP_VISIBLE_DEVICES_A:-0,1,2,3,4,5,6}
+    ports:
+      - "8000:8000"
+
+  vllm-b:
+    <<: *vllm-service
+    container_name: vllm-b
+    environment:
+      <<: *vllm-env
+      HIP_VISIBLE_DEVICES: ${HIP_VISIBLE_DEVICES_B:-8,9,10,11,12,13,14,15}
+    ports:
+      - "8001:8000"
+
+  vllm-router:
+    image: haproxy:2.9
+    container_name: vllm-router
+    restart: unless-stopped
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    depends_on:
+      vllm-a:
+        condition: service_healthy
+      vllm-b:
+        condition: service_healthy
+    volumes:
+      - ./haproxy-vllm.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    ports:
+      - "8081:8080"
+      - "8404:8404"
+    healthcheck:
+      test: ["CMD", "haproxy", "-c", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - vllm-net
+
+networks:
+  vllm-net:
+    driver: bridge

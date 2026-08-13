@@ -1,0 +1,66 @@
+# Copyright (C) 2026 Cogniware Inc.
+# SPDX-License-Identifier: Apache-2.0
+services:
+  cogniware-inference-service:
+    image: vllm/vllm-openai-rocm:v0.23.0
+    network_mode: "host"
+    cap_add:
+      - SYS_NICE
+      - SYS_PTRACE
+    container_name: vllm-0.23.0-TP4-DP4-rocm
+    volumes:
+      - "${MODEL_CACHE:-./data}:/root/.cache/huggingface/hub"
+      - /opt/amd-libdrm:/opt/amd-libdrm:ro
+      - /opt/amdgpu/share/libdrm:/opt/amdgpu/share/libdrm:ro
+    shm_size: 64g
+    ipc: host
+    environment:
+      - PYTHONHASHSEED=0
+      # HIP index n = physical card (n+8) mod 16 on alpha01.
+      # Order keeps each TP4 quad inside one xGMI island. Do not reorder.
+      - HIP_VISIBLE_DEVICES=8,9,10,11,0,1,2,3,12,13,14,15
+      - PYTORCH_ROCM_ARCH=gfx942
+      - LD_LIBRARY_PATH=/opt/amd-libdrm
+      - VLLM_ENGINE_READY_TIMEOUT_S=3600
+      - OMP_NUM_THREADS=8
+      - MKL_NUM_THREADS=8
+      # - NCCL_DEBUG=INFO  # If needed for tuning (RCCL honours NCCL_ vars).
+      - HF_TOKEN=${HF_TOKEN}
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - video
+      - render
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+      memlock: -1
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 40
+      start_period: 45m
+    command: >
+      meta-llama/Llama-3.3-70B-Instruct
+      --performance-mode throughput
+      --async-scheduling
+      --gpu-memory-utilization 0.92
+      --dtype bfloat16
+      --max-model-len 'auto'
+      --no-enable-prefix-caching
+      --enable-chunked-prefill
+      --max-num-batched-tokens 65536
+      --max-num-seqs 2048
+      --tensor-parallel-size 4
+      --data-parallel-size 3
+      --kv-cache-dtype fp8
+      --distributed-executor-backend mp
+      --api-server-count 4
+      --renderer-num-workers 16
+      --seed 42
+      --trust-remote-code
+      --host 0.0.0.0
+      --port 8000
+    security_opt:
+      - "seccomp=unconfined"

@@ -1,0 +1,41 @@
+# ignore everything by default
+/*
+
+# allow only these two trees
+!/cw-eval/
+!/standardvLLM/
+!/.gitignore
+
+# ---- weights & data (any depth) ----
+data/
+datasets/
+models/
+model/
+weights/
+checkpoints/
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.gguf
+*.onnx
+*.npz
+*.tar
+*.tar.gz
+
+# caches
+hf_hub_cache/
+**/.cache/
+triton_cache/
+aiter_cache/
+__pycache__/
+*.pyc
+venv*/
+.venv/
+
+# secrets
+.env
+.env.*
+*.token
+secrets*.sh
+/cw-eval/

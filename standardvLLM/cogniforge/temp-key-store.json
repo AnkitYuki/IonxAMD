@@ -1,0 +1,6 @@
+{
+  "sk-864a75b1d401b599d27ff74a231e96d190d603b25ff84586": { "tenant": "tenant-1", "roles": ["viewer"] },
+  "sk-822dd457f52a8e2ab593c27f5b5de5127f7dc194d56b1378": { "tenant": "tenant-2", "roles": ["viewer"] },
+  "sk-95b2b5a8ae7a5511ad03bf503a0a5f6b531bb585c16cf7cc": { "tenant": "tenant-3", "roles": ["viewer"] }
+}
+
