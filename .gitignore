@@ -1,0 +1,32 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+
+# Env files (each project manages its own, but catch any root-level ones)
+.env
+.env.local
+.env.*.local
+
+# Build artifacts / package caches that shouldn't land at the repo root
+node_modules/
+dist/
+build/
+*.zip
+*.log
+
+# cw-shock-wave
+cw-shock-wave/__pycache__/
+cw-shock-wave/*.pyc
+cw-shock-wave/results-steady/
+cw-shock-wave/results/
+
+# custom-datasets: generated load-test data (large, deterministic — regenerate with
+# custom-datasets/make_*.sh; fixed --seed => byte-identical files). Keep the dir, drop the data.
+custom-datasets/datasets/*
+!custom-datasets/datasets/.gitkeep
+custom-datasets/__pycache__/
+custom-datasets/*.pyc

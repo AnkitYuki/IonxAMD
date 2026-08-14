@@ -1,0 +1,2 @@
+run_id,c,reqs,in_size,out_size,out_tps,e2e_avg,ttft_avg,tpot_avg,errs,succ%,itl_avg
+cw-ngpu-p-2026-08-05T1514,32,281.0,1000.0,998.4,1560.14,19692.82,332.01,19.41,0.0,100.0,

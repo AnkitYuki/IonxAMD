@@ -1,0 +1,27 @@
+# Cogniware GenAI EvalQ - quality harness configuration (Cogniware-owned).
+# This file is the source of truth. It is stamped over the repo's config on
+# every run, so upstream changes to the private repo cannot affect our runs.
+
+task: qa                       # qa | summarization | code
+concurrency: [4,8,16,32,64,128,256,512,1024]
+datasetFileName: "datasets/alpaca_squad_format.json"
+
+datasetConfig:
+  name: squad
+  sampleSize: 10
+  split: validation
+
+# The model under test is Llama-3-8B (GPU 0). The judge is Mistral-7B (GPU 1).
+# Both run on the one instance. Keeping the judge a different model preserves
+# independent grading.
+inference_model:
+  endpoint_type: openai_compatible
+  base_url: http://127.0.0.1:6080
+  api_key: "EMPTY"
+  model_name: meta-llama/Meta-Llama-3-8B-Instruct
+
+judge_model:
+  judge_model_url: http://127.0.0.1:5080/v1/chat/completions
+  name: mistralai/Mistral-7B-Instruct-v0.2
+
+output_dir: outputs/

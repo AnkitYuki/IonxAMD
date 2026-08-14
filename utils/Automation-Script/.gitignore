@@ -1,0 +1,8 @@
+venv/
+.DS_Store
+
+# Generated at deploy time — contain a real HF_TOKEN and machine-specific
+# TP/DP settings. Never hand-edit or commit; bootstrap.sh regenerates them.
+.env.cogniware-vllm
+.runtime-vllm.env
+.runtime-compose.yaml

@@ -1,0 +1,10 @@
+# harness runtime -- never commit these
+venv/
+.venv/
+results/
+benchmarks_current_run/
+*_averaged.csv
+*_averaged_console.csv
+*_metadata.json
+summary_*.csv
+__pycache__/

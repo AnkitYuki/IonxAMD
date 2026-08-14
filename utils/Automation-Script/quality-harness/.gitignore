@@ -1,0 +1,8 @@
+.venv/
+vllm-venv/
+logs/
+serve-logs/
+__pycache__/
+app/outputs/
+*.pyc
+requirements.resolved.txt

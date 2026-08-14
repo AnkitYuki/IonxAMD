@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Cogniware / Helios VCN — Bootstrap Script Changes Summary</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+      line-height: 1.6;
+      color: #1a1a1a;
+      background: #fff;
+      padding: 40px;
+      max-width: 900px;
+      margin: 0 auto;
+    }
+
+    h1 { font-size: 22px; margin-bottom: 4px; color: #111; }
+    h2 { font-size: 16px; margin: 28px 0 8px; color: #1a4a8a; border-bottom: 2px solid #1a4a8a; padding-bottom: 4px; }
+    h3 { font-size: 14px; margin: 18px 0 6px; color: #333; }
+
+    .meta { font-size: 12px; color: #666; margin-bottom: 24px; }
+
+    p { margin-bottom: 8px; }
+
+    code {
+      font-family: "Courier New", Courier, monospace;
+      font-size: 11.5px;
+      background: #f4f4f4;
+      border: 1px solid #ddd;
+      border-radius: 3px;
+      padding: 1px 5px;
+    }
+
+    pre {
+      font-family: "Courier New", Courier, monospace;
+      font-size: 11px;
+      background: #f6f8fa;
+      border: 1px solid #d0d7de;
+      border-radius: 4px;
+      padding: 12px 14px;
+      margin: 8px 0 12px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0 16px;
+      font-size: 12px;
+    }
+
+    th {
+      background: #1a4a8a;
+      color: #fff;
+      text-align: left;
+      padding: 7px 10px;
+      font-weight: 600;
+    }
+
+    td {
+      padding: 6px 10px;
+      border-bottom: 1px solid #e0e0e0;
+      vertical-align: top;
+    }
+
+    tr:nth-child(even) td { background: #f9f9f9; }
+
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 10px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .tag-new    { background: #d4edda; color: #155724; }
+    .tag-changed { background: #fff3cd; color: #856404; }
+    .tag-removed { background: #f8d7da; color: #721c24; }
+    .tag-none   { background: #e2e3e5; color: #383d41; }
+
+    .callout {
+      border-left: 4px solid #1a4a8a;
+      background: #eef3fb;
+      padding: 10px 14px;
+      margin: 12px 0;
+      border-radius: 0 4px 4px 0;
+    }
+
+    .callout.warn {
+      border-color: #e6a817;
+      background: #fdf8ec;
+    }
+
+    ul { padding-left: 20px; margin-bottom: 8px; }
+    li { margin-bottom: 3px; }
+
+    .file-header {
+      background: #f0f4ff;
+      border: 1px solid #c8d8f8;
+      border-radius: 4px;
+      padding: 8px 12px;
+      margin: 14px 0 10px;
+      font-weight: 600;
+      font-size: 13px;
+      color: #1a4a8a;
+    }
+
+    @media print {
+      body { padding: 20px; font-size: 12px; }
+      h2 { page-break-before: auto; }
+      pre, table { page-break-inside: avoid; }
+      .callout { page-break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+
+  <h1>Cogniware / Helios VCN — Bootstrap Script Changes Summary</h1>
+  <div class="meta">Prepared: June 2026 &nbsp;|&nbsp; Branch: main &nbsp;|&nbsp; Author: Shrey Kunwar</div>
+
+  <!-- ═══════════════════════════════════════════════════════ -->
+  <h2>1. Project Overview</h2>
+
+  <p>The bootstrap scripts automate the end-to-end deployment of the <strong>Cogniware / Helios VCN</strong> inference stack — a self-hosted LLM serving system built on vLLM and Docker, targeting NVIDIA H100 / H200 GPU servers running Ubuntu 24.04 LTS.</p>
+
+  <p>The pipeline consists of six phases, each runnable standalone or together via <code>bootstrap.sh</code>:</p>
+
+  <table>
+    <tr><th>Phase</th><th>Script</th><th>Responsibility</th></tr>
+    <tr><td>A</td><td>phase_a_prereqs.sh</td><td>Validate and provision host prerequisites</td></tr>
+    <tr><td>B</td><td>phase_b_acquire.sh</td><td>Acquire the Helios deployment package</td></tr>
+    <tr><td>C</td><td>phase_c_detect_config.sh</td><td>Auto-detect GPU config or validate provided one</td></tr>
+    <tr><td>D</td><td>phase_d_env.sh</td><td>Write .env with Hugging Face token and VCN API key</td></tr>
+    <tr><td>E</td><td>phase_e_deploy.sh</td><td>Deploy the Helios Docker Compose stack</td></tr>
+    <tr><td>F</td><td>phase_f_verify.sh</td><td>Poll for healthy status and run smoke test</td></tr>
+  </table>
+
+  <div class="callout">
+    All phases share configuration defaults and logging helpers from <code>common.sh</code>, which is sourced at the top of every script. Every phase supports <code>DRY_RUN=1</code> — read-only checks still run for real, but no changes are made to the system.
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════ -->
+  <h2>2. Changes Made</h2>
+
+  <!-- ─────────────────────────────── common.sh -->
+  <div class="file-header">common.sh &nbsp;<span class="tag tag-changed">CHANGED</span></div>
+
+  <h3>What was added</h3>
+  <p>A shared helper function <code>_prompt_and_install</code> was moved here from <code>phase_a_prereqs.sh</code> so every phase script can use it without duplication.</p>
+
+  <pre>_prompt_and_install() {
+  local desc="$1" fn="$2" verb="${3:-Install}"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    would "${verb} $desc"
+    return
+  fi
+  if [[ ! -t 0 ]]; then
+    die "$desc: no terminal available. ${verb} it manually and re-run."
+  fi
+  read -rp "    ${verb} $desc? [y/N]: " yn
+  [[ "$yn" =~ ^[Yy]$ ]] || die "Aborting — $desc not resolved."
+  "$fn"
+}</pre>
+
+  <h3>How it works</h3>
+  <ul>
+    <li><strong>Dry-run mode:</strong> prints <code>[DRY] would: Install/Upgrade &lt;desc&gt;</code> and returns — no prompt, no action.</li>
+    <li><strong>No terminal</strong> (unattended/piped run): <code>die</code>s with a message telling the user to install manually.</li>
+    <li><strong>Interactive:</strong> prompts <code>[y/N]</code>; dies if declined, calls the install function if accepted.</li>
+    <li>The optional third argument <code>verb</code> defaults to <code>"Install"</code> but can be passed as <code>"Upgrade"</code> for version-bump prompts.</li>
+  </ul>
+
+  <!-- ─────────────────────────────── phase_a_prereqs.sh -->
+  <div class="file-header">phase_a_prereqs.sh &nbsp;<span class="tag tag-changed">CHANGED</span></div>
+
+  <h3>What it does</h3>
+  <p>Phase A validates that the GPU server has everything required to run Helios. It now also offers to install or upgrade missing or outdated tools rather than just failing.</p>
+
+  <h3>Changes — install prompts replacing hard failures</h3>
+
+  <table>
+    <tr>
+      <th>Prerequisite</th>
+      <th>Before</th>
+      <th>After</th>
+    </tr>
+    <tr>
+      <td>NVIDIA driver (nvidia-smi)</td>
+      <td><code>die</code> — exits immediately</td>
+      <td><span class="tag tag-none">Unchanged</span> — still <code>die</code>; too hardware-specific to auto-install</td>
+    </tr>
+    <tr>
+      <td>CUDA toolkit (nvcc)</td>
+      <td><code>warn</code> — continues</td>
+      <td><span class="tag tag-none">Unchanged</span> — container ships its own CUDA; host toolkit is optional</td>
+    </tr>
+    <tr>
+      <td>Docker Engine (not installed)</td>
+      <td><code>die</code></td>
+      <td>Prompt → installs from official Docker apt repository</td>
+    </tr>
+    <tr>
+      <td>Docker Engine (version too old)</td>
+      <td><code>die</code></td>
+      <td>Prompt → upgrades; adds Docker apt repo first if not already present</td>
+    </tr>
+    <tr>
+      <td>User not in docker group</td>
+      <td><code>warn</code> — prints fix command</td>
+      <td>Prompt → runs <code>sudo usermod -aG docker $USER</code>; warns about re-login</td>
+    </tr>
+    <tr>
+      <td>Docker Compose plugin (not installed)</td>
+      <td><code>die</code></td>
+      <td>Prompt → installs <code>docker-compose-plugin</code> via apt</td>
+    </tr>
+    <tr>
+      <td>Docker Compose plugin (version too old)</td>
+      <td><code>warn</code> — continues</td>
+      <td>Prompt → upgrades <code>docker-compose-plugin</code> via apt</td>
+    </tr>
+    <tr>
+      <td>NVIDIA Container Toolkit</td>
+      <td><code>die</code></td>
+      <td>Prompt → installs from nvidia.github.io apt repo, reconfigures Docker runtime, restarts Docker; re-checks after install</td>
+    </tr>
+    <tr>
+      <td>curl</td>
+      <td><code>die</code></td>
+      <td>Prompt → installs via apt</td>
+    </tr>
+  </table>
+
+  <h3>Changes — version re-check after upgrade</h3>
+  <p>After upgrading Docker Engine or Docker Compose, the version is re-read so the <code>[ OK]</code> line reflects the newly installed version rather than the old one.</p>
+
+  <h3>Changes — dry-run safety</h3>
+  <p>After <code>_prompt_and_install</code> returns in dry-run mode, follow-up version checks are guarded with <code>if have docker</code> / <code>if docker compose version</code> so the script does not crash trying to run tools that are not actually installed yet.</p>
+
+  <h3>Install functions added</h3>
+  <table>
+    <tr><th>Function</th><th>What it installs</th></tr>
+    <tr><td><code>_install_docker</code></td><td>Adds official Docker apt repo, installs docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin</td></tr>
+    <tr><td><code>_upgrade_docker</code></td><td>Same as above; first adds the Docker apt repo if it is missing (e.g. Docker was previously installed via snap)</td></tr>
+    <tr><td><code>_install_compose</code></td><td>Installs docker-compose-plugin via apt</td></tr>
+    <tr><td><code>_upgrade_compose</code></td><td>Upgrades docker-compose-plugin via apt</td></tr>
+    <tr><td><code>_install_nvidia_ct</code></td><td>Adds nvidia.github.io apt repo, installs nvidia-container-toolkit, configures Docker runtime, restarts Docker daemon</td></tr>
+    <tr><td><code>_install_curl</code></td><td>Installs curl via apt</td></tr>
+  </table>
+
+  <!-- ─────────────────────────────── phase_b_acquire.sh -->
+  <div class="file-header">phase_b_acquire.sh &nbsp;<span class="tag tag-changed">CHANGED</span></div>
+
+  <h3>What it does</h3>
+  <p>Phase B acquires the Helios deployment package into <code>$HELIOS_DIR</code> (default: <code>~/helios</code>). It tries four sources in order: existing install → git clone → URL download → local zip. After extraction it locates <code>helios-service.sh</code> inside the extracted tree and adjusts <code>HELIOS_DIR</code> if the zip unpacked into a nested folder.</p>
+
+  <h3>Change 1 — git install prompt</h3>
+  <p>The git clone path previously died immediately if <code>git</code> was not installed. It now prompts to install it:</p>
+  <pre>have git || _prompt_and_install "git" _install_git</pre>
+  <p>The <code>_install_git</code> function runs <code>sudo apt-get install -y git</code>.</p>
+
+  <h3>Change 2 — unzip install prompt</h3>
+  <p>Both the <code>PACKAGE_URL</code> and <code>PACKAGE_ZIP</code> paths call <code>unzip</code>, but the tool was never validated. A single check was added before the source-selection block, skipped when <code>REPO_URL</code> is set (git clone does not need unzip):</p>
+  <pre>if [[ -z "$REPO_URL" ]]; then
+  have unzip || _prompt_and_install "unzip" _install_unzip
+fi</pre>
+
+  <h3>Change 3 — zip file not found: prompt user to place it</h3>
+  <p>Previously, if no package source was configured and the zip was not at <code>$PACKAGE_ZIP</code>, the script died with a list of options. It now enters an interactive loop:</p>
+  <ul>
+    <li>Prints the expected file path and an <code>scp</code> example from the deployment guide.</li>
+    <li>Waits for the user to press Enter, then checks again.</li>
+    <li>Loops with a warning if the file is still missing; exits when it finds it.</li>
+    <li>In dry-run mode, prints a <code>[DRY] would:</code> line and continues without prompting.</li>
+    <li>In non-interactive (no terminal) mode, falls back to <code>die</code> as before.</li>
+  </ul>
+
+  <h3>Change 4 — chmod +x removed</h3>
+  <p>The original script made all <code>helios-*.sh</code> and <code>helios-admin.py</code> files executable after extraction. This step was removed following a team decision to ship the scripts with executable bits already set inside the deployment zip, eliminating the need for a post-extraction <code>chmod</code>.</p>
+
+  <!-- ─────────────────────────────── phases C-F -->
+  <div class="file-header">phase_c_detect_config.sh, phase_d_env.sh, phase_e_deploy.sh, phase_f_verify.sh &nbsp;<span class="tag tag-none">NO CHANGES</span></div>
+
+  <table>
+    <tr><th>Phase</th><th>What it does</th><th>Why no changes needed</th></tr>
+    <tr>
+      <td>C — Detect config</td>
+      <td>Runs <code>nvidia-smi -L</code> to count GPUs and identify H100/H200. Builds config string (e.g. <code>8xH200</code>). Validates <code>configs/$CONFIG</code> directory exists in the package.</td>
+      <td>Only tool used is <code>nvidia-smi</code>, already hard-validated in Phase A. No installable dependencies.</td>
+    </tr>
+    <tr>
+      <td>D — Write .env</td>
+      <td>Prompts for or accepts <code>HF_TOKEN</code>. Writes it to <code>$HELIOS_DIR/.env</code> with <code>chmod 600</code>. Optionally writes <code>VCN_API_KEY</code>.</td>
+      <td>Pure file I/O — no external tools required.</td>
+    </tr>
+    <tr>
+      <td>E — Deploy</td>
+      <td>Calls <code>./helios-service.sh --config $CONFIG start</code>. Validates <code>CONFIG</code> is resolved and <code>HELIOS_DIR</code> / <code>helios-service.sh</code> exist first.</td>
+      <td>All dependencies satisfied by earlier phases. No additional tools to install.</td>
+    </tr>
+    <tr>
+      <td>F — Verify</td>
+      <td>Polls <code>helios-service.sh status</code> until vLLM workers and router are healthy (up to 45 min). Hits <code>/health</code> via curl. Optionally sends a streaming smoke-test prompt.</td>
+      <td>Uses <code>curl</code> (validated in Phase A) and <code>helios-service.sh</code> (present after Phase B). No gaps.</td>
+    </tr>
+  </table>
+
+  <!-- ─────────────────────────────── bootstrap.sh -->
+  <div class="file-header">bootstrap.sh &nbsp;<span class="tag tag-changed">CHANGED</span></div>
+
+  <h3>What it does</h3>
+  <p><code>bootstrap.sh</code> is the orchestrator — it sources all six phase scripts and calls their functions in sequence. Previously it ran all phases back-to-back with no pauses, giving the user no opportunity to review what happened before the next phase started.</p>
+
+  <h3>Change 1 — phase-by-phase confirmation</h3>
+  <p>A <code>confirm_next</code> helper is called after each phase completes. It shows what phase is coming next and waits for the user to confirm before continuing:</p>
+  <pre>confirm_next() {
+  local next_phase="$1" description="$2"
+  [[ "$DRY_RUN" == "1" || "$YES" == "1" || ! -t 0 ]] && return
+  echo
+  read -rp "    Continue to $next_phase — $description? [Y/n]: " yn
+  if [[ "$yn" =~ ^[Nn]$ ]]; then
+    warn "Stopped before $next_phase. Re-run from this phase when ready."
+    exit 0
+  fi
+}</pre>
+
+  <p>The prompt appears between every phase transition:</p>
+  <table>
+    <tr><th>After phase</th><th>Prompt shown</th></tr>
+    <tr><td>A — Prerequisites</td><td>Continue to Phase B — acquire deployment package? [Y/n]</td></tr>
+    <tr><td>B — Acquire</td><td>Continue to Phase C — detect GPU config? [Y/n]</td></tr>
+    <tr><td>C — Detect config</td><td>Continue to Phase D — write .env credentials? [Y/n]</td></tr>
+    <tr><td>D — Write .env</td><td>Continue to Phase E — deploy Helios stack? [Y/n]</td></tr>
+    <tr><td>E — Deploy</td><td>Continue to Phase F — verify deployment and run smoke test? [Y/n]</td></tr>
+  </table>
+
+  <p>Pressing Enter or <code>Y</code> continues. Pressing <code>N</code> exits cleanly with a message indicating which phase to re-run from.</p>
+
+  <h3>Change 2 — --yes flag for unattended runs</h3>
+  <p>A new <code>--yes</code> / <code>-y</code> flag skips all confirmation prompts, restoring the original fully-automated behaviour for scripted or unattended deployments:</p>
+  <pre>./bootstrap.sh --yes
+# or
+./bootstrap.sh -y</pre>
+
+  <h3>When confirmation is skipped automatically</h3>
+  <table>
+    <tr><th>Situation</th><th>Behaviour</th></tr>
+    <tr><td><code>--yes</code> / <code>-y</code> flag passed</td><td>All prompts skipped — runs all phases automatically</td></tr>
+    <tr><td><code>DRY_RUN=1</code> / <code>--dry-run</code></td><td>All prompts skipped — dry-run should walk all phases without stopping</td></tr>
+    <tr><td>No terminal (piped / non-interactive run)</td><td>All prompts skipped — unattended environment detected</td></tr>
+  </table>
+
+  <!-- ═══════════════════════════════════════════════════════ -->
+  <h2>3. Overall Impact</h2>
+
+  <table>
+    <tr><th>Area</th><th>Before</th><th>After</th></tr>
+    <tr>
+      <td>Missing prerequisites</td>
+      <td>Script exits with error; user must figure out what to install and re-run manually</td>
+      <td>Script prompts user to install on the spot and continues automatically</td>
+    </tr>
+    <tr>
+      <td>Outdated Docker / Compose</td>
+      <td>Hard failure (die) or silent continue (warn)</td>
+      <td>Interactive upgrade prompt; version re-confirmed after upgrade</td>
+    </tr>
+    <tr>
+      <td>Deployment zip missing</td>
+      <td>Hard failure with a list of options</td>
+      <td>Interactive wait loop with scp hint; retries until file appears</td>
+    </tr>
+    <tr>
+      <td>chmod +x after extraction</td>
+      <td>Required post-extraction step</td>
+      <td>Removed; scripts ship with executable bits set in the zip</td>
+    </tr>
+    <tr>
+      <td>Shared helper</td>
+      <td>No shared install helper; each phase handled failures independently</td>
+      <td><code>_prompt_and_install</code> in common.sh used consistently across Phase A and Phase B</td>
+    </tr>
+    <tr>
+      <td>Dry-run compatibility</td>
+      <td>All dry-run handling already present</td>
+      <td>All new prompts and install paths respect DRY_RUN=1; no side effects in dry-run mode</td>
+    </tr>
+    <tr>
+      <td>Phase sequencing</td>
+      <td>All phases ran back-to-back with no pause; errors in one phase could cascade into the next</td>
+      <td>Confirmation prompt after each phase; user can review output and stop before proceeding. Skipped with <code>--yes</code> for automation</td>
+    </tr>
+  </table>
+
+  <div class="callout warn">
+    <strong>Note:</strong> All provisioning uses <code>apt-get</code> and targets <strong>Ubuntu 24.04 LTS</strong> as specified in the Cogniware deployment guide. The scripts assume <code>sudo</code> access is available on the GPU server.
+  </div>
+
+</body>
+</html>

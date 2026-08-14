@@ -1,0 +1,5 @@
+# AIPerf performance harness -- client-side deps only (the model is served separately).
+aiperf
+pandas
+# Optional: only needed when publishing results with --publish s3
+boto3

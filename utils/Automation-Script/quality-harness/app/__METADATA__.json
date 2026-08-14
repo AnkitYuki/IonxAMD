@@ -1,0 +1,19 @@
+{
+  "run_id": "",
+  "testRunTimestamp": "",
+  "productName": "CW-GPU-Nvidia",
+  "designation": "Cogniware",
+  "useCase": "",
+  "modelName": "",
+  "datasetName": "",
+  "inputOutputTokens": "",
+  "hardwarePlatform": "",
+  "testRunLabel": "",
+  "productVersion": "",
+  "configProfile": "",
+  "isQualityRun": true,
+  "groupId": "",
+  "envVars": "",
+  "otherConfigs": "",
+  "notes": "Template. Fields are populated automatically at run time by quality_bootstrap.sh (write_run_metadata)."
+}
